@@ -1,0 +1,47 @@
+## Pre-flight
+
+- [x] Loaded `.github/skills/rayfin-cli-ux/SKILL.md`. Cite one rule applied: R6 — `--json` emits exactly one JSON object on stdout; build output is captured (`on-failure`) in JSON mode and `--verbose` + `--json` is rejected.
+- [x] Loaded `.github/skills/rayfin-cli-ux/references/cli-ux-guidelines.md`. Cite one section: Command Topology (`dev` vs `up`) — `package` never authenticates, so it is a top-level command rather than an `up` subcommand.
+- [x] Every new/changed command, option, argument has a `.description()` (R11).
+- [x] Every `❌` error has a recovery hint (R3).
+- [x] All three output modes covered in scenarios (R1).
+- [x] Destructive ops gated on `--force` (R4). N/A: writes are limited to known definition paths under `--out`, and another item type's folder is refused rather than overwritten.
+- [x] Non-interactive behavior preserved (R5). The command never prompts.
+- [x] `dev` vs `up` topology rules respected if adding lifecycle commands.
+
+## 1. Definition service (`@microsoft/rayfin-tools-common`)
+
+- [x] 1.1 Add `services/app-definition/layout.ts` with the item type, folder suffix, schema URLs, and part paths.
+- [x] 1.2 Add `buildDefinitionRayfinYml` on top of `buildRuntimeSettingsPayload`, stripping local-only keys, stage origins, and smtp passwords, and listing secret names.
+- [x] 1.3 Add `.platform` / `.fabric-app-metadata.json` renderers, `.platform` parser, logical id and item name validation.
+- [x] 1.4 Export as `_internal/services/app-definition`.
+- [x] 1.5 Unit tests against the observed Fabric export.
+
+## 2. Package workflow
+
+- [x] 2.1 Add `workflows/package/` with `write`, `check`, and `plan` modes returning `Result<PackageData>`.
+- [x] 2.2 Keep an existing `logicalId`; generate one only on first write; warn when `--logical-id` replaces one.
+- [x] 2.3 Report each part as `created`, `updated`, `unchanged`, `removed`, or `planned`; remove parts for disabled services.
+- [x] 2.4 Stable failure codes: `project-not-found`, `invalid-item-name`, `invalid-logical-id`, `item-folder-conflict`, `static-build-failed`, `data-build-failed`, `functions-build-failed`, `write-failed`.
+- [x] 2.5 Unit tests with an in-memory store, including cancellation.
+
+## 3. CLI command
+
+- [x] 3.1 Add `commands/package/package.ts` (`--out`, `--item-name`, `--logical-id`, `--skip-build`, `--check`, `--dry-run`, `--json`, `--verbose`).
+- [x] 3.2 Add host deps: static build + archive without `rayfin.config.json`, DAB generation, functions build + package, path-guarded item store.
+- [x] 3.3 Add renderer with recovery hints and exit codes `0`/`1`/`2`.
+- [x] 3.4 Register in `src/index.ts`; extend the registration test.
+- [x] 3.5 Opt-in reproducible archives in `packageFolderWithOverrides` / `prepareFunctionsDeployPackage`; test that reordering and mtimes do not change bytes.
+
+## 4. Documentation
+
+- [x] 4.1 Add `packages/guide/assets/docs/app-backend/git-integration.md`.
+- [x] 4.2 Correct the definition layout in `deployment-pipelines.md` and `docs/contributor/runtime-config-alm.md`; link the new page.
+- [x] 4.3 Add `rayfin package` to the CLI command reference.
+
+## 5. Validation
+
+- [x] 5.1 Package a real app and compare with the folder Fabric committed for it: same layout, identical static content, `rayfin.yml` differing only by workload defaults, same `logicalId`.
+- [x] 5.2 Package with data and functions enabled and compare the layout with a Fabric-committed item that has both.
+- [x] 5.3 Rebuild twice and confirm `--check` reports every part unchanged.
+- [ ] 5.4 Live round-trip: commit a generated folder to a Git-connected workspace and run **Update from Git**.

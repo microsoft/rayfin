@@ -155,11 +155,16 @@ artifacts — not source code — assembled by Export and replayed by Import:
 
 ```text
 MyAppBackend.AppBackend/
-├── .platform          Fabric-managed item metadata (id/type/displayName)
-├── rayfin.yml          Services config (auth, data, storage, staticHosting)
-├── dab-config.json     Pre-generated DAB entity schema
-└── static-app.zip      Compiled SPA bundle (only if a frontend is deployed)
+├── .platform                    Fabric-managed item metadata (type/displayName/logicalId)
+├── .fabric-app-metadata.json    Rayfin package versions used to build the item
+├── rayfin.yml                   Services config (auth, data, storage, staticHosting, functions)
+├── frontend/static-app.zip      Compiled SPA bundle (only if a frontend is deployed)
+├── data/dab-config.json         Pre-generated DAB entity schema (only if data is enabled)
+└── functions/                   functions-app.zip + deploymetadata.json (only if functions are enabled)
 ```
+
+`rayfin package` writes this same layout locally from source, for workspaces
+connected to Git; see `packages/tools/common/src/services/app-definition/`.
 
 Each artifact is sourced from where its state actually lives, and each carries
 a different environment-coupling risk:
