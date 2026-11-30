@@ -78,7 +78,8 @@ If `<name>.AppBackend/.platform` exists but is not an AppBackend, the run fails 
 
 ## Risks / Trade-offs
 
-- Fabric import has not been exercised end-to-end from a locally generated folder in this change; the layout and content were validated against folders Fabric itself committed.
-  → Follow-up: a live round-trip test in a Git-connected workspace.
+- Secret values are never in the definition, so an item created by **Update from Git** has its secrets declared but empty, and functions that read them fail until values are set.
+  `rayfin secret set` cannot target such an item because it only resolves deployments recorded by `rayfin up`.
+  → Documented in the guide; tracked as follow-up 6.1 in `tasks.md`.
 - Connectors are written under `services.connectors` as the workload map, following the `ServiceSettings` wire shape; no committed example with connectors was available to confirm.
 - Build order across npm workspaces matters: static hosting builds before data/functions, as in `rayfin up`. A first run after changing shared packages can therefore differ from a second; `--check` reflects the second.

@@ -44,4 +44,10 @@
 - [x] 5.1 Package a real app and compare with the folder Fabric committed for it: same layout, identical static content, `rayfin.yml` differing only by workload defaults, same `logicalId`.
 - [x] 5.2 Package with data and functions enabled and compare the layout with a Fabric-committed item that has both.
 - [x] 5.3 Rebuild twice and confirm `--check` reports every part unchanged.
-- [ ] 5.4 Live round-trip: commit a generated folder to a Git-connected workspace and run **Update from Git**.
+- [x] 5.4 Live round-trip: committed a generated folder (static hosting, data, functions, three secrets) to a Git-connected workspace and ran **Update from Git**. Fabric created the AppBackend, its SQL database with the full schema from `data/dab-config.json`, and the functions item; the frontend loaded with a regenerated `rayfin.config.json` pointing at the new item; the three secrets were declared with `hasValue: false`.
+
+## 6. Follow-ups
+
+- [ ] 6.1 Let `rayfin secret set` / `secret list` target an item that `rayfin up` never recorded, for example an item created by **Update from Git**: accept an explicit target (`--workspace-id <id> --item-id <id>`, or the item display name within a workspace), or add a command that records an existing item in `rayfin/.deployments.json` without deploying to it. Today the only workaround is calling the secrets endpoint directly.
+- [ ] 6.2 Optionally report secrets that still have no value after an import (the workload already returns `hasValue`), e.g. in `rayfin up status` once the item can be targeted.
+- [ ] 6.3 Update the Git integration guide's secrets section when 6.1 ships.

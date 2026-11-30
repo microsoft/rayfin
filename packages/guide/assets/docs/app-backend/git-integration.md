@@ -46,11 +46,24 @@ The definition is deliberately stage-neutral:
   Local build settings such as `path`, `folder`, and `buildCommand` are left out.
 - Redirect URIs for Fabric-assigned hosting URLs (`*.fabricapps.net`) and for workspaces you deployed to with `rayfin up` are left out, because each workspace gets its own.
 - Secrets are listed by name only.
-  Set their values separately in each workspace.
+  See [Set secret values after the import](#set-secret-values-after-the-import).
 - `rayfin.config.json`, `.env` files, publishable keys, and tenant, workspace, and item ids are never written.
 
 Fabric fills a few defaults when it imports the item, such as `auth.expiryInMinutes`.
 If you later commit the item from the Fabric portal, those defaults appear in the diff; that is expected.
+
+## Set secret values after the import
+
+**Update from Git** creates the item with every secret declared in `rayfin.yml`, but without values, because values never go into Git.
+Until you set them, a function that reads `ctx.Secrets` gets no value for them.
+That usually surfaces as a function error on first use.
+
+Set the values in each workspace after the first import.
+Values that point at the app's own resources must use that workspace's resources.
+For example, an item with data enabled gets its own SQL database in each workspace, so a `SQL_SERVER` or `SQL_DATABASE` secret must name the database in that workspace, not the one you deployed to with `rayfin up`.
+
+> **Note:** `rayfin secret set` currently writes only to deployments recorded by `rayfin up` in `rayfin/.deployments.json`.
+> An item created by **Update from Git** is not recorded there, so the CLI cannot target it yet.
 
 ## Keeping the item identity stable
 
