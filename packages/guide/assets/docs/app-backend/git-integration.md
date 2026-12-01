@@ -50,8 +50,13 @@ The definition is deliberately stage-neutral:
   See [Set secret values after the import](#set-secret-values-after-the-import).
 - `rayfin.config.json`, `.env` files, publishable keys, and tenant, workspace, and item ids are never written.
 
-Fabric fills a few defaults when it imports the item, such as `auth.expiryInMinutes`.
-If you later commit the item from the Fabric portal, those defaults appear in the diff; that is expected.
+Fabric normalizes some values when it imports the item:
+
+- It fills defaults such as `auth.expiryInMinutes`, `data.dialect`, and `data.allowIntrospection`.
+- It turns `auth.password.enabled` off, because password sign-in is for local development only.
+- It stores a connector's `version` as a number.
+
+If you later commit the item from the Fabric portal, those changes appear in the diff; that is expected.
 
 ## Set secret values after the import
 

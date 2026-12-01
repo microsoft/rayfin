@@ -76,6 +76,20 @@ The date is 1980-01-01, matching Fabric's own export.
 Only the known definition paths are written or removed.
 If `<name>.AppBackend/.platform` exists but is not an AppBackend, the run fails with `item-folder-conflict` instead of overwriting another item.
 
+### Values Fabric normalizes on import
+
+The definition carries the project's values as `rayfin up` would send them; Fabric then normalizes some on import.
+Observed on items deployed from `rayfin package` output, both by **Update from Git** and by fabric-cicd:
+workload defaults are filled (`auth.expiryInMinutes`, `data.dialect`, `data.allowIntrospection`), `auth.password.enabled` is set to `false` (password sign-in is local-only), and a connector `version` of `"1"` becomes `1`.
+`rayfin package` does not pre-apply these, so the definition stays a faithful image of `rayfin.yml`; a portal commit after import shows them as a diff.
+
+### Static apps must resolve runtime config
+
+Import regenerates `rayfin.config.json` for the new item, but only apps that create their client through `resolveRayfinConfig()` read it.
+A fabric-cicd deployment of a packaged item whose app read `VITE_RAYFIN_*` / `VITE_FABRIC_*` directly imported cleanly yet kept calling the source workspace's backend.
+`rayfin package` therefore scans the built scripts for a reference to `rayfin.config.json` and warns when none exists.
+The scan is a heuristic (a file-name match), so it catches the common mistake without claiming to prove correct use.
+
 ## Risks / Trade-offs
 
 - Secret values are never in the definition, so an item created by **Update from Git** has its secrets declared but empty, and functions that read them fail until values are set.
