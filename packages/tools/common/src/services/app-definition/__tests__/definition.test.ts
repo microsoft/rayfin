@@ -128,7 +128,7 @@ describe('buildDefinitionRayfinYml', () => {
     expect(result.warnings).toHaveLength(1);
   });
 
-  it('maps connectors to the workload map shape under services', () => {
+  it('writes connectors in the workload map shape beside services', () => {
     const config = projectConfig();
     config.connectors = [
       {
@@ -140,9 +140,10 @@ describe('buildDefinitionRayfinYml', () => {
 
     const parsed = parse(buildDefinitionRayfinYml({ config }).content);
 
-    expect(parsed.services.connectors).toEqual({
+    expect(parsed.connectors).toEqual({
       sales: { connector: 'fabric-sqldatabase', auth: { type: 'delegated' } },
     });
+    expect(parsed.services).not.toHaveProperty('connectors');
   });
 });
 

@@ -67,7 +67,10 @@ export function buildDefinitionRayfinYml(
       connectors: input.config.connectors,
       clientVersion: '',
     });
-  const services = structuredClone(wire) as Record<string, unknown>;
+  const { connectors, ...services } = structuredClone(wire) as Record<
+    string,
+    unknown
+  >;
   const warnings: string[] = [];
 
   for (const [service, keys] of Object.entries(LOCAL_ONLY_SERVICE_KEYS)) {
@@ -109,7 +112,10 @@ export function buildDefinitionRayfinYml(
     .filter((name) => name.length > 0)
     .sort();
 
+  // Fabric keeps connectors beside `services`, as `rayfin.yml` does, even
+  // though the runtime-settings wire payload flattens them into one object.
   const document: Record<string, unknown> = { services };
+  if (connectors !== undefined) document.connectors = connectors;
   if (secretNames.length > 0) {
     document.secrets = secretNames.map((name) => ({ name }));
   }

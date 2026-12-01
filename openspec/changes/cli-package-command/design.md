@@ -50,7 +50,7 @@ A new top-level noun keeps the `dev`/`up` contract intact.
 
 ### Derive `rayfin.yml` from `buildRuntimeSettingsPayload`
 
-The definition reuses the exact wire mapping `rayfin up` posts (connectors array → map, `assetAccess` → `anonymousAccess`, local connectors opt-in dropped), then strips local-only keys, stage-specific redirect origins, `packageVersions`, and `auth.email.smtp.password`.
+The definition reuses the exact wire mapping `rayfin up` posts (connectors array → map, `assetAccess` → `anonymousAccess`, local connectors opt-in dropped), moves `connectors` back beside `services` as Fabric stores it, then strips local-only keys, stage-specific redirect origins, `packageVersions`, and `auth.email.smtp.password`.
 One mapping means the two paths cannot drift.
 Stage-specific origins are the hosting URLs recorded in `.deployments.json` plus any `*.fabricapps.net` origin, which Fabric assigns per item.
 
@@ -81,5 +81,5 @@ If `<name>.AppBackend/.platform` exists but is not an AppBackend, the run fails 
 - Secret values are never in the definition, so an item created by **Update from Git** has its secrets declared but empty, and functions that read them fail until values are set.
   `rayfin secret set` cannot target such an item because it only resolves deployments recorded by `rayfin up`.
   → Documented in the guide; tracked as follow-up 6.1 in `tasks.md`.
-- Connectors are written under `services.connectors` as the workload map, following the `ServiceSettings` wire shape; no committed example with connectors was available to confirm.
+- Connectors are written as a top-level `connectors` map (keyed by name, kind under `connector`), beside `services`, matching a Fabric-committed item with a `fabric-semanticmodel` connector. `version` keeps the type it has in the project `rayfin.yml`; Fabric's export showed it as a number.
 - Build order across npm workspaces matters: static hosting builds before data/functions, as in `rayfin up`. A first run after changing shared packages can therefore differ from a second; `--check` reflects the second.
