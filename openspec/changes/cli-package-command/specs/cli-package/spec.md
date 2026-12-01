@@ -35,6 +35,11 @@ The written definition SHALL NOT contain environment-specific or secret values.
 - **WHEN** the static build output contains `rayfin.config.json`
 - **THEN** `frontend/static-app.zip` SHALL NOT contain it
 
+#### Scenario: Static app compiles in its backend
+
+- **WHEN** no built script references `rayfin.config.json`
+- **THEN** the CLI SHALL still write the definition and SHALL warn that the app keeps calling the backend it was built against, recommending `resolveRayfinConfig()`
+
 #### Scenario: Local and stage settings excluded
 
 - **WHEN** `rayfin.yml` contains `path`, `root`, `folder`, or `buildCommand` under a service, or a redirect URI whose origin is a recorded deployment hosting URL or a `*.fabricapps.net` host

@@ -12,4 +12,5 @@ export type {
   PackageMode,
   PackageProject,
   PackageRequest,
+  StaticAppArtifact,
 } from './types.js';

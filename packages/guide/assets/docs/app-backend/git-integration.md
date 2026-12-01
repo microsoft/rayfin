@@ -23,6 +23,7 @@ It does not sign in, call Fabric, or deploy anything.
 4. After the merge, run **Update from Git** in the Git-connected workspace.
    Fabric imports the item and writes a fresh `rayfin.config.json` for that workspace, so the same bundle works in every stage.
    See [Fabric Deployment Pipelines](./deployment-pipelines.md) for why your app must resolve its backend with `resolveRayfinConfig()`.
+   `rayfin package` warns when the built app never loads `rayfin.config.json`; such an app keeps calling the backend it was built against after import.
 
 ## What gets written
 

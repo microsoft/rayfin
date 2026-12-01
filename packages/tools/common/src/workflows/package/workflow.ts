@@ -8,6 +8,7 @@ import {
   parsePlatformFile,
   renderFabricAppMetadata,
   renderPlatformFile,
+  RUNTIME_CONFIG_FILE_NAME,
   validateItemDisplayName,
   type AppDefinitionPath,
 } from '../../services/app-definition/index.js';
@@ -322,12 +323,17 @@ async function buildParts(
         ? 'Packaging the static app'
         : 'Building and packaging the static app',
     });
-    const zip = await runArtifactStep(
+    const staticApp = await runArtifactStep(
       'static-build-failed',
       'Static app build',
       () => deps.artifacts.buildStaticApp(project, options)
     );
-    parts.set(APP_DEFINITION_PATHS.staticApp, zip);
+    parts.set(APP_DEFINITION_PATHS.staticApp, staticApp.zip);
+    if (!staticApp.readsRuntimeConfig) {
+      warnings.push(
+        `The static app never loads ${RUNTIME_CONFIG_FILE_NAME}, so its backend URL and key are compiled in and it will keep calling the backend it was built against after import. Create the client with resolveRayfinConfig() from @microsoft/rayfin-client.`
+      );
+    }
   }
 
   if (services.data) {

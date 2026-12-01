@@ -20,6 +20,7 @@ export type {
   PackageMode,
   PackageProject,
   PackageRequest,
+  StaticAppArtifact,
 } from './package/index.js';
 export { runUpStatusWorkflow } from './up-status/index.js';
 export type {

@@ -41,7 +41,10 @@ function fixture(loaded: PackageProject | null = project()) {
   const deps: PackageDeps = {
     project: { load: vi.fn().mockResolvedValue(loaded) },
     artifacts: {
-      buildStaticApp: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3])),
+      buildStaticApp: vi.fn().mockResolvedValue({
+        zip: new Uint8Array([1, 2, 3]),
+        readsRuntimeConfig: true,
+      }),
       buildDataConfig: vi.fn().mockResolvedValue('{"entities":{}}'),
       buildFunctions: vi.fn().mockResolvedValue({
         zip: new Uint8Array([9]),
@@ -111,9 +114,10 @@ describe('runPackageWorkflow', () => {
   it('reports drift in check mode without writing', async () => {
     const { deps, files } = fixture();
     await runPackageWorkflow(write, deps);
-    vi.mocked(deps.artifacts.buildStaticApp).mockResolvedValue(
-      new Uint8Array([4])
-    );
+    vi.mocked(deps.artifacts.buildStaticApp).mockResolvedValue({
+      zip: new Uint8Array([4]),
+      readsRuntimeConfig: true,
+    });
     vi.mocked(deps.output.write).mockClear();
 
     const result = await runPackageWorkflow({ ...write, mode: 'check' }, deps);
@@ -164,6 +168,19 @@ describe('runPackageWorkflow', () => {
     ).toEqual(['planned', 'planned', 'planned', 'planned']);
     expect(deps.artifacts.buildStaticApp).not.toHaveBeenCalled();
     expect(deps.output.write).not.toHaveBeenCalled();
+  });
+
+  it('warns when the static app compiles in its backend config', async () => {
+    const { deps } = fixture();
+    vi.mocked(deps.artifacts.buildStaticApp).mockResolvedValue({
+      zip: new Uint8Array([1]),
+      readsRuntimeConfig: false,
+    });
+
+    const result = await runPackageWorkflow(write, deps);
+
+    expect(result.status).toBe('ok');
+    expect(result.warnings?.[0]).toContain('resolveRayfinConfig()');
   });
 
   it('skips the data part with a warning when there are no entities', async () => {

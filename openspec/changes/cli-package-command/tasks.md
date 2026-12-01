@@ -51,3 +51,8 @@
 - [ ] 6.1 Let `rayfin secret set` / `secret list` target an item that `rayfin up` never recorded, for example an item created by **Update from Git**: accept an explicit target (`--workspace-id <id> --item-id <id>`, or the item display name within a workspace), or add a command that records an existing item in `rayfin/.deployments.json` without deploying to it. Today the only workaround is calling the secrets endpoint directly.
 - [ ] 6.2 Optionally report secrets that still have no value after an import (the workload already returns `hasValue`), e.g. in `rayfin up status` once the item can be targeted.
 - [ ] 6.3 Update the Git integration guide's secrets section when 6.1 ships.
+
+## 7. Fixes from deployment feedback
+
+- [x] 7.1 Write `connectors` beside `services` in the definition `rayfin.yml`, as Fabric stores it (found by comparing with a committed item that has a `fabric-semanticmodel` connector).
+- [x] 7.2 Warn when the static build never loads `rayfin.config.json`: such an app deploys and imports cleanly but keeps calling the backend it was built against (found by a fabric-cicd deployment of a packaged item).

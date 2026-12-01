@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -10,7 +11,11 @@ import { join } from 'path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createDefinitionStore, readSecretFileNames } from '../package-deps.js';
+import {
+  bundleReadsRuntimeConfig,
+  createDefinitionStore,
+  readSecretFileNames,
+} from '../package-deps.js';
 
 describe('package host deps', () => {
   let root: string;
@@ -61,5 +66,21 @@ describe('package host deps', () => {
 
     expect(readSecretFileNames(file)).toEqual(['SQL_SERVER', 'API_KEY']);
     expect(readSecretFileNames(join(root, 'absent'))).toEqual([]);
+  });
+
+  it('detects whether built scripts load rayfin.config.json', () => {
+    mkdirSync(join(root, 'assets'));
+    writeFileSync(
+      join(root, 'index.html'),
+      '<script src="rayfin.config.json">'
+    );
+    writeFileSync(join(root, 'assets', 'index.js'), 'fetch("/api")');
+    expect(bundleReadsRuntimeConfig(root)).toBe(false);
+
+    writeFileSync(
+      join(root, 'assets', 'chunk.js'),
+      'const p="/rayfin.config.json"'
+    );
+    expect(bundleReadsRuntimeConfig(root)).toBe(true);
   });
 });

@@ -52,13 +52,24 @@ export interface FunctionsArtifact {
   deployMetadata: string;
 }
 
+/** Packaged static app. @internal */
+export interface StaticAppArtifact {
+  zip: Uint8Array;
+  /**
+   * Whether the built scripts load `rayfin.config.json` at runtime. When they
+   * do not, the backend URL and key are compiled in, and the app keeps calling
+   * the backend it was built against in every workspace it is imported into.
+   */
+  readsRuntimeConfig: boolean;
+}
+
 /** Host-side builders for the binary and generated parts. @internal */
 export interface PackageArtifacts {
   /** Build (unless skipped) and zip the static app, excluding runtime config. */
   buildStaticApp(
     project: PackageProject,
     options: ArtifactBuildOptions
-  ): Promise<Uint8Array>;
+  ): Promise<StaticAppArtifact>;
   /** Generate the DAB config; `null` when the project declares no entities. */
   buildDataConfig(
     project: PackageProject,

@@ -112,7 +112,12 @@ export function createPackageDeps(options: PackageDepsOptions): PackageDeps {
           }
         );
         try {
-          return readFileSync(zip.zipPath);
+          return {
+            zip: readFileSync(zip.zipPath),
+            readsRuntimeConfig: bundleReadsRuntimeConfig(
+              validation.resolvedPath
+            ),
+          };
         } finally {
           zip.cleanup();
         }
@@ -221,6 +226,32 @@ export function readSecretFileNames(secretsFile: string): string[] {
     names.push(trimmed.slice(0, eq).trim());
   }
   return names;
+}
+
+/**
+ * Whether any emitted script references the runtime config file, which is how
+ * `resolveRayfinConfig()` ends up in a bundle. A heuristic: it only looks for
+ * the file name, so a bundle that names it without loading it still passes.
+ * @internal
+ */
+export function bundleReadsRuntimeConfig(staticDir: string): boolean {
+  const pending = [staticDir];
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(path);
+      } else if (
+        entry.isFile() &&
+        /\.(?:m?js|cjs)$/.test(entry.name) &&
+        readFileSync(path, 'utf8').includes(RUNTIME_CONFIG_FILE_NAME)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Item folder store rooted at `outDir`; refuses paths that leave it. @internal */
