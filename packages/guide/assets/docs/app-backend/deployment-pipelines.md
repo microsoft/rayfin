@@ -13,10 +13,13 @@ An AppBackend's exported definition is a portable package of pre-built artifacts
 
 ```text
 MyAppBackend.AppBackend/
-├── .platform            Fabric-managed item metadata
-├── rayfin.yml            Services config (auth, data, storage, staticHosting) — promotes as-is
-├── dab-config.json       Pre-generated DAB entity schema — promotes as-is (dialect-locked)
-└── static-app.zip        Compiled SPA bundle — promotes as-is (byte-identical across stages)
+├── .platform                    Fabric-managed item metadata
+├── .fabric-app-metadata.json    Rayfin package versions used to build the item
+├── rayfin.yml                   Services config (auth, data, storage, staticHosting, functions) — promotes as-is
+├── frontend/static-app.zip      Compiled SPA bundle — promotes as-is (byte-identical across stages)
+├── data/dab-config.json         Pre-generated DAB entity schema — promotes as-is (dialect-locked)
+├── connectors/<name>/dab-config.json   Pre-generated schema of each SQL-backed connector — promotes as-is
+└── functions/                   Packaged functions app and its metadata, when functions are enabled
 ```
 
 ### `rayfin.config.json` — generated per stage, not promoted
@@ -90,7 +93,7 @@ Any match not passed through `runtimeConfig`/`client.runtimeConfig` should be up
 
 - **Functions** (`rayfin/functions/`) — not covered by this pattern yet.
 - **Secrets** — a separate concern from config-file promotion.
-- **Source-code / Git integration** — Deployment Pipelines move built artifacts, not source. [Git integration](https://learn.microsoft.com/en-us/fabric/cicd/git-integration/intro-to-git-integration) is a related but distinct Fabric feature for source-controlling item definitions.
+- **Source-code / Git integration** — Deployment Pipelines move built artifacts, not source. [Git integration](https://learn.microsoft.com/en-us/fabric/cicd/git-integration/intro-to-git-integration) is a related but distinct Fabric feature for source-controlling item definitions; see [Fabric Git integration](./git-integration.md) for producing the definition with `rayfin package`.
 
 ## Related Fabric platform concepts
 

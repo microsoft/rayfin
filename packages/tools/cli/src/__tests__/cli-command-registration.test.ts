@@ -46,6 +46,7 @@ describe('CLI command registration', () => {
       );
       expect(commandNames).toContain('secret');
       expect(commandNames).toContain('functions');
+      expect(commandNames).toContain('package');
     },
     REIMPORT_TIMEOUT_MS
   );

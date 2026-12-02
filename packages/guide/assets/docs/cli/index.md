@@ -62,6 +62,7 @@ For the full walkthrough, see the [CLI Quickstart](./quickstart.md) or the [Buil
 | `npx rayfin up status` | Display the status of the Fabric deployment (add `--json` for machine-readable output). |
 | `npx rayfin up db apply` | Generate and apply DAB configuration to the remote Rayfin item. Add `--force` to allow changes that may cause data loss. |
 | `npx rayfin up staticapp deploy` | Build, package, and deploy static content to the remote Rayfin item. Add `--skip-build` to deploy existing build output without rebuilding. |
+| `npx rayfin package --out <dir>` | Build the app and write it as a Fabric AppBackend item definition in `<dir>/<name>.AppBackend`, the layout Fabric Git integration syncs. Runs locally without signing in. Add `--check` to fail when the committed folder is out of date, or `-n, --dry-run` to preview. See [Fabric Git integration](../app-backend/git-integration.md). |
 
 ### Functions
 

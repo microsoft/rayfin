@@ -116,6 +116,11 @@ export interface PackageFolderOptions {
    * tests without materializing a multi-hundred-megabyte fixture.
    */
   maxCompressedBytes?: number;
+  /**
+   * When set, entries are written in sorted path order with this timestamp
+   * and a fixed file mode, so identical inputs produce an identical archive.
+   */
+  entryDate?: Date;
 }
 
 /**
@@ -161,7 +166,9 @@ function* packageEntries(
   );
 
   function* walk(dir: string, prefix: string): Generator<PackageEntry> {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    if (options.entryDate) entries.sort((a, b) => compareNames(a.name, b.name));
+    for (const entry of entries) {
       const fullPath = join(dir, entry.name);
       const archivePath = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (
@@ -190,9 +197,15 @@ function* packageEntries(
   }
 
   yield* walk(resolvedDir, '');
-  for (const [archivePath, content] of overrideEntries) {
+  const overrideList = [...overrideEntries];
+  if (options.entryDate) overrideList.sort(([a], [b]) => compareNames(a, b));
+  for (const [archivePath, content] of overrideList) {
     yield { archivePath, content };
   }
+}
+
+function compareNames(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -243,7 +256,12 @@ export async function packageFolderWithOverrides(
     let byteLength = 0;
     let settled = false;
 
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    // Entries are stat'ed concurrently by default and can land out of order;
+    // a reproducible archive needs them in the order they were queued.
+    const archive = archiver('zip', {
+      zlib: { level: 9 },
+      ...(options.entryDate && { statConcurrency: 1 }),
+    });
     const output = createWriteStream(zipPath);
 
     const fail = (err: Error): void => {
@@ -291,11 +309,20 @@ export async function packageFolderWithOverrides(
     // and write-stream fd are always released — the same guarantee finalize's
     // .catch(fail) already provides for the async phase.
     try {
+      const fixedEntry = options.entryDate
+        ? { date: options.entryDate, mode: 0o644 }
+        : {};
       for (const entry of packageEntries(resolvedDir, options, overrides)) {
         if ('fullPath' in entry) {
-          archive.file(entry.fullPath, { name: entry.archivePath });
+          archive.file(entry.fullPath, {
+            name: entry.archivePath,
+            ...fixedEntry,
+          });
         } else {
-          archive.append(entry.content, { name: entry.archivePath });
+          archive.append(entry.content, {
+            name: entry.archivePath,
+            ...fixedEntry,
+          });
         }
       }
 

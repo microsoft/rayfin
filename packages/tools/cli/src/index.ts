@@ -33,6 +33,7 @@ if (!isInitInvocation(process.argv)) {
   const [
     { devCommand },
     { upCommand },
+    { packageCommand },
     { secretCommand },
     { functionsCommand },
     { connectorCommand },
@@ -43,6 +44,7 @@ if (!isInitInvocation(process.argv)) {
   ] = await Promise.all([
     import('./commands/dev/dev.js'),
     import('./commands/up/up.js'),
+    import('./commands/package/package.js'),
     import('./commands/secret.js'),
     import('./commands/functions/functions.js'),
     import('./commands/connector/connector.js'),
@@ -54,6 +56,7 @@ if (!isInitInvocation(process.argv)) {
   for (const command of [
     devCommand,
     upCommand,
+    packageCommand,
     secretCommand,
     functionsCommand,
     connectorCommand,
