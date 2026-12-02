@@ -48,6 +48,24 @@ describe('package host deps', () => {
     expect(await store.read('app.AppBackend/missing.json')).toBeNull();
   });
 
+  it('lists nested files relative to the output folder', async () => {
+    const store = createDefinitionStore(root);
+    await store.write(
+      'app.AppBackend/connectors/b/dab-config.json',
+      new Uint8Array()
+    );
+    await store.write(
+      'app.AppBackend/connectors/a/dab-config.json',
+      new Uint8Array()
+    );
+
+    expect(await store.list('app.AppBackend/connectors')).toEqual([
+      'app.AppBackend/connectors/a/dab-config.json',
+      'app.AppBackend/connectors/b/dab-config.json',
+    ]);
+    expect(await store.list('app.AppBackend/missing')).toEqual([]);
+  });
+
   it('refuses paths that leave the output folder', async () => {
     const store = createDefinitionStore(join(root, 'out'));
 

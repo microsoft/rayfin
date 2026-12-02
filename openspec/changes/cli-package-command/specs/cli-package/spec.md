@@ -16,9 +16,20 @@ The command SHALL NOT authenticate or call Fabric.
 - **WHEN** data and functions are enabled
 - **THEN** the CLI SHALL also write `data/dab-config.json`, `functions/functions-app.zip`, and `functions/deploymetadata.json`
 
+#### Scenario: GraphQL connectors declared
+
+- **WHEN** `rayfin.yml` declares a connector whose type exposes entities (`fabric-sqldatabase`, `fabric-warehouse`, `fabric-sqlanalytics`)
+- **THEN** the CLI SHALL write `connectors/<name>/dab-config.json` generated from that connector's entity sources
+- **AND** SHALL NOT write one for function-bridge connectors
+
+#### Scenario: Connector schema cannot be generated
+
+- **WHEN** generation fails for a GraphQL connector, or its entity names collide with another connector's or use a reserved name
+- **THEN** the CLI SHALL write nothing, fail with `connector-build-failed` and a recovery hint, and exit `1`
+
 #### Scenario: Service disabled after a previous run
 
-- **WHEN** a part exists from a previous run but its service is no longer enabled
+- **WHEN** a part exists from a previous run but its service is no longer enabled, or its connector is no longer declared
 - **THEN** the CLI SHALL remove that part and report it as `removed`
 
 #### Scenario: Data enabled without entities

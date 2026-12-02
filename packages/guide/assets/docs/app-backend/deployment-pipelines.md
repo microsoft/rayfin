@@ -18,6 +18,7 @@ MyAppBackend.AppBackend/
 ├── rayfin.yml                   Services config (auth, data, storage, staticHosting, functions) — promotes as-is
 ├── frontend/static-app.zip      Compiled SPA bundle — promotes as-is (byte-identical across stages)
 ├── data/dab-config.json         Pre-generated DAB entity schema — promotes as-is (dialect-locked)
+├── connectors/<name>/dab-config.json   Pre-generated schema of each SQL-backed connector — promotes as-is
 └── functions/                   Packaged functions app and its metadata, when functions are enabled
 ```
 

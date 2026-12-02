@@ -34,12 +34,18 @@ It does not sign in, call Fabric, or deploy anything.
 ├── rayfin.yml                   Service settings, without local or stage-specific values
 ├── frontend/static-app.zip      Compiled static app (when static hosting is enabled)
 ├── data/dab-config.json         Generated data configuration (when data is enabled)
+├── connectors/<name>/
+│   └── dab-config.json          Generated schema of each SQL-backed connector
 └── functions/
     ├── functions-app.zip        Packaged functions app (when functions are enabled)
     └── deploymetadata.json      Function metadata Fabric reads at import
 ```
 
-Parts for services you turn off are removed on the next run.
+Parts for services you turn off, and configs for connectors you remove, are deleted on the next run.
+
+Connectors that expose entities (`fabric-sqldatabase`, `fabric-warehouse`, `fabric-sqlanalytics`) each get a `dab-config.json` generated from the entity classes under `rayfin/connectors/<name>/`, the same file `rayfin up` applies.
+Fabric builds the connector's GraphQL API from it, so `rayfin package` fails rather than write a definition without it.
+Function-backed connectors (`fabric-semanticmodel`, `kusto`) have no entities and need no file.
 
 The definition is deliberately stage-neutral:
 

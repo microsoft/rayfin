@@ -1,8 +1,11 @@
+import { CONNECTOR_CATALOG } from '../../config/index.js';
 import {
   ALL_APP_DEFINITION_PATHS,
   APP_BACKEND_ITEM_TYPE,
   APP_DEFINITION_PATHS,
   buildDefinitionRayfinYml,
+  CONNECTOR_CONFIGS_DIR,
+  connectorConfigPath,
   isLogicalId,
   itemFolderName,
   parsePlatformFile,
@@ -98,6 +101,13 @@ export const runPackageWorkflow: Workflow<
       staticHosting: project.config.services.staticHosting?.enabled === true,
       data: project.config.services.data?.enabled === true,
       functions: project.config.services.functions?.enabled === true,
+      graphqlConnectors: (project.config.connectors ?? [])
+        .filter(
+          (entry) =>
+            CONNECTOR_CATALOG[entry.type]?.category === 'graphql-entities'
+        )
+        .map((entry) => entry.name)
+        .sort(),
     };
 
     if (request.mode === 'plan') {
@@ -140,7 +150,19 @@ export const runPackageWorkflow: Workflow<
     const parts: PackagedPart[] = [];
     const writes: Array<[string, Uint8Array]> = [];
     const removals: string[] = [];
-    for (const path of ALL_APP_DEFINITION_PATHS) {
+    const connectorPaths = new Set<AppDefinitionPath>(
+      [...built.parts.keys()].filter((path) =>
+        path.startsWith(`${CONNECTOR_CONFIGS_DIR}/`)
+      )
+    );
+    for (const path of await existingConnectorConfigs(itemFolder, deps)) {
+      connectorPaths.add(path);
+    }
+    const candidatePaths: AppDefinitionPath[] = [
+      ...ALL_APP_DEFINITION_PATHS,
+      ...[...connectorPaths].sort(),
+    ];
+    for (const path of candidatePaths) {
       const content = built.parts.get(path);
       const existing =
         path === APP_DEFINITION_PATHS.platform
@@ -271,7 +293,26 @@ function plannedParts(services: PackageData['services']): AppDefinitionPath[] {
       APP_DEFINITION_PATHS.functionsMetadata
     );
   }
+  for (const name of services.graphqlConnectors) {
+    paths.push(connectorConfigPath(name));
+  }
   return paths;
+}
+
+/** Connector configs already in the item folder, so stale ones get removed. */
+async function existingConnectorConfigs(
+  itemFolder: string,
+  deps: PackageDeps
+): Promise<AppDefinitionPath[]> {
+  const prefix = `${itemFolder}/`;
+  const files = await deps.output.list(
+    `${itemFolder}/${CONNECTOR_CONFIGS_DIR}`
+  );
+  return files
+    .map((file) => file.slice(prefix.length))
+    .filter((path): path is AppDefinitionPath =>
+      /^connectors\/[^/]+\/dab-config\.json$/.test(path)
+    );
 }
 
 async function buildParts(
@@ -353,6 +394,36 @@ async function buildParts(
       );
     } else {
       parts.set(APP_DEFINITION_PATHS.dabConfig, encoder.encode(config));
+    }
+  }
+
+  if (services.graphqlConnectors.length > 0) {
+    if (deps.cancellation.isCancellationRequested) return 'cancelled';
+    deps.progress.report({
+      phase: 'connectors',
+      message: 'Generating connector configurations',
+    });
+    const configs = await runArtifactStep(
+      'connector-build-failed',
+      'Connector configuration generation',
+      async () => {
+        const generated = await deps.artifacts.buildConnectorConfigs(
+          project,
+          services.graphqlConnectors
+        );
+        const missing = services.graphqlConnectors.filter(
+          (name) => typeof generated[name] !== 'string'
+        );
+        if (missing.length > 0) {
+          throw new Error(
+            `no configuration was generated for ${missing.join(', ')}`
+          );
+        }
+        return generated;
+      }
+    );
+    for (const name of services.graphqlConnectors) {
+      parts.set(connectorConfigPath(name), encoder.encode(configs[name]));
     }
   }
 

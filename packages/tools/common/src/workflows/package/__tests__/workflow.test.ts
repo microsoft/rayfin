@@ -46,6 +46,10 @@ function fixture(loaded: PackageProject | null = project()) {
         readsRuntimeConfig: true,
       }),
       buildDataConfig: vi.fn().mockResolvedValue('{"entities":{}}'),
+      buildConnectorConfigs: vi.fn(
+        async (_project: PackageProject, names: readonly string[]) =>
+          Object.fromEntries(names.map((name) => [name, `{"name":"${name}"}`]))
+      ),
       buildFunctions: vi.fn().mockResolvedValue({
         zip: new Uint8Array([9]),
         deployMetadata: '{"runtime":"TypeScript"}',
@@ -59,6 +63,9 @@ function fixture(loaded: PackageProject | null = project()) {
       remove: vi.fn(async (path: string) => {
         files.delete(path);
       }),
+      list: vi.fn(async (dir: string) =>
+        [...files.keys()].filter((path) => path.startsWith(`${dir}/`))
+      ),
     },
     ids: { newLogicalId: vi.fn().mockReturnValue(LOGICAL_ID) },
     cancellation: noopCancellationToken,
@@ -191,6 +198,78 @@ describe('runPackageWorkflow', () => {
 
     expect(files.has(`${ITEM}/data/dab-config.json`)).toBe(false);
     expect(result.warnings?.[0]).toContain('no entities');
+  });
+
+  it('writes a DAB config for each GraphQL connector and none for function-bridge ones', async () => {
+    const loaded = project();
+    loaded.config.connectors = [
+      { name: 'lake', type: 'fabric-sqlanalytics' },
+      { name: 'model', type: 'fabric-semanticmodel' },
+    ] as RayfinConfig['connectors'];
+    const { deps, files } = fixture(loaded);
+
+    const result = await runPackageWorkflow(write, deps);
+
+    expect(result.status).toBe('ok');
+    expect(deps.artifacts.buildConnectorConfigs).toHaveBeenCalledWith(loaded, [
+      'lake',
+    ]);
+    expect(
+      decoder.decode(files.get(`${ITEM}/connectors/lake/dab-config.json`))
+    ).toBe('{"name":"lake"}');
+    expect(files.has(`${ITEM}/connectors/model/dab-config.json`)).toBe(false);
+  });
+
+  it('removes the config of a connector that was dropped from rayfin.yml', async () => {
+    const loaded = project();
+    loaded.config.connectors = [
+      { name: 'lake', type: 'fabric-sqlanalytics' },
+    ] as RayfinConfig['connectors'];
+    const { deps, files } = fixture(loaded);
+    await runPackageWorkflow(write, deps);
+    vi.mocked(deps.project.load).mockResolvedValue(project());
+
+    const result = await runPackageWorkflow(write, deps);
+
+    expect(files.has(`${ITEM}/connectors/lake/dab-config.json`)).toBe(false);
+    expect(
+      result.status === 'ok' &&
+        result.data.parts.find(
+          (p) => p.path === 'connectors/lake/dab-config.json'
+        )?.status
+    ).toBe('removed');
+  });
+
+  it('fails instead of writing a definition without a connector schema', async () => {
+    const loaded = project();
+    loaded.config.connectors = [
+      { name: 'lake', type: 'fabric-sqlanalytics' },
+    ] as RayfinConfig['connectors'];
+    const { deps } = fixture(loaded);
+    vi.mocked(deps.artifacts.buildConnectorConfigs).mockResolvedValue({});
+
+    const result = await runPackageWorkflow(write, deps);
+
+    expect(result.status === 'failed' && result.error).toMatchObject({
+      code: 'connector-build-failed',
+      message: expect.stringContaining('lake'),
+    });
+    expect(deps.output.write).not.toHaveBeenCalled();
+  });
+
+  it('plans connector configs without generating them', async () => {
+    const loaded = project();
+    loaded.config.connectors = [
+      { name: 'lake', type: 'fabric-sqlanalytics' },
+    ] as RayfinConfig['connectors'];
+    const { deps } = fixture(loaded);
+
+    const result = await runPackageWorkflow({ ...write, mode: 'plan' }, deps);
+
+    expect(
+      result.status === 'ok' && result.data.parts.map((p) => p.path)
+    ).toContain('connectors/lake/dab-config.json');
+    expect(deps.artifacts.buildConnectorConfigs).not.toHaveBeenCalled();
   });
 
   it.each([

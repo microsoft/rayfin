@@ -75,6 +75,16 @@ export interface PackageArtifacts {
     project: PackageProject,
     options: ArtifactBuildOptions
   ): Promise<string | null>;
+  /**
+   * Generate the DAB config of every GraphQL connector, keyed by connector
+   * name. Throws when any of them cannot be generated: Fabric builds the
+   * connector's GraphQL API from this file, and without it the item imports
+   * with an empty schema.
+   */
+  buildConnectorConfigs(
+    project: PackageProject,
+    connectorNames: readonly string[]
+  ): Promise<Record<string, string>>;
   /** Build (unless skipped) and package the functions app. */
   buildFunctions(
     project: PackageProject,
@@ -91,6 +101,8 @@ export interface DefinitionStore {
   read(path: string): Promise<Uint8Array | null>;
   write(path: string, content: Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;
+  /** Files under `dir`, recursively, as `/`-separated paths relative to the root. */
+  list(dir: string): Promise<string[]>;
 }
 
 /** Capabilities required by the package workflow. @internal */
@@ -132,7 +144,13 @@ export interface PackageData {
   itemFolder: string;
   logicalId: string | null;
   logicalIdSource: LogicalIdSource | null;
-  services: { staticHosting: boolean; data: boolean; functions: boolean };
+  services: {
+    staticHosting: boolean;
+    data: boolean;
+    functions: boolean;
+    /** Connectors that get a generated DAB config in the definition. */
+    graphqlConnectors: string[];
+  };
   parts: PackagedPart[];
   /** Redirect URIs left out because they belong to one deployed stage. */
   removedRedirectUris: string[];

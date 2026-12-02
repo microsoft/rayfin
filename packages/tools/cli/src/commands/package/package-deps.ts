@@ -23,6 +23,7 @@ import type {
   PackageProject,
 } from '@microsoft/rayfin-tools-common/_internal/workflows';
 
+import { generateConnectorDabConfigs } from '../../services/connector-generator.js';
 import {
   loadRayfinConfig,
   readSecretNames,
@@ -30,6 +31,12 @@ import {
   resolveServiceRoot,
   type ServiceBuildOptions,
 } from '../../utils/config-utils.js';
+import {
+  detectConnectorEntityCollisions,
+  detectReservedConnectorEntityNames,
+  formatConnectorEntityCollisionError,
+  formatReservedConnectorEntityNameError,
+} from '../../utils/connector-apply.js';
 import { generateDabConfig } from '../../utils/dab-config-generator.js';
 import { listDeploymentsState } from '../../utils/deployments-registry.js';
 import { packageFolderWithOverrides } from '../../utils/functions-utils.js';
@@ -136,6 +143,53 @@ export function createPackageDeps(options: PackageDepsOptions): PackageDeps {
         });
         if (result.entities.length === 0) return null;
         return readFileSync(result.configPath, 'utf8');
+      },
+
+      async buildConnectorConfigs(project, connectorNames) {
+        // Same generator `rayfin up` uses before it applies each connector.
+        const outcome = await generateConnectorDabConfigs({
+          projectRoot: project.projectRoot,
+          connectors: project.config.connectors,
+          connectorNames: [...connectorNames],
+          mode: 'silent',
+          diagnostics: options.diagnostics,
+        });
+        const failures = outcome.results.filter(
+          (result) => result.status === 'error'
+        );
+        if (failures.length > 0) {
+          throw new Error(
+            failures
+              .map(
+                (result) => `${result.name}: ${result.error ?? result.reason}`
+              )
+              .join('; ')
+          );
+        }
+        const reserved = detectReservedConnectorEntityNames(
+          project.projectRoot,
+          outcome.generated
+        );
+        if (reserved.length > 0) {
+          throw new Error(formatReservedConnectorEntityNameError(reserved));
+        }
+        const collisions = detectConnectorEntityCollisions(
+          project.projectRoot,
+          outcome.generated
+        );
+        if (collisions.length > 0) {
+          throw new Error(formatConnectorEntityCollisionError(collisions));
+        }
+        return Object.fromEntries(
+          outcome.results
+            .filter(
+              (result) => result.status === 'generated' && result.configPath
+            )
+            .map((result) => [
+              result.name,
+              readFileSync(result.configPath!, 'utf8'),
+            ])
+        );
       },
 
       async buildFunctions(project, { skipBuild }) {
@@ -279,6 +333,23 @@ export function createDefinitionStore(outDir: string): DefinitionStore {
       const absolute = toAbsolute(path);
       rmSync(absolute, { force: true });
       removeEmptyParents(dirname(absolute), root);
+    },
+    async list(dir) {
+      const start = toAbsolute(dir);
+      if (!existsSync(start)) return [];
+      const files: string[] = [];
+      const pending = [start];
+      while (pending.length > 0) {
+        const current = pending.pop()!;
+        for (const entry of readdirSync(current, { withFileTypes: true })) {
+          const absolute = join(current, entry.name);
+          if (entry.isDirectory()) pending.push(absolute);
+          else if (entry.isFile()) {
+            files.push(relative(root, absolute).split(sep).join('/'));
+          }
+        }
+      }
+      return files.sort();
     },
   };
 }

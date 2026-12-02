@@ -160,6 +160,7 @@ MyAppBackend.AppBackend/
 ├── rayfin.yml                   Services config (auth, data, storage, staticHosting, functions)
 ├── frontend/static-app.zip      Compiled SPA bundle (only if a frontend is deployed)
 ├── data/dab-config.json         Pre-generated DAB entity schema (only if data is enabled)
+├── connectors/<name>/dab-config.json   Schema of each GraphQL connector (only if declared)
 └── functions/                   functions-app.zip + deploymetadata.json (only if functions are enabled)
 ```
 

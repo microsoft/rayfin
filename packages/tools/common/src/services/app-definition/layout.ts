@@ -26,11 +26,25 @@ export const APP_DEFINITION_PATHS = {
   functionsMetadata: 'functions/deploymetadata.json',
 } as const;
 
+/** Item-relative folder holding one `dab-config.json` per GraphQL connector. @internal */
+export const CONNECTOR_CONFIGS_DIR = 'connectors';
+
+/** Path of a connector's generated DAB config inside the item folder. @internal */
+export function connectorConfigPath(
+  connectorName: string
+): ConnectorConfigPath {
+  return `${CONNECTOR_CONFIGS_DIR}/${connectorName}/dab-config.json`;
+}
+
+/** Item-relative path of a connector's generated DAB config. @internal */
+export type ConnectorConfigPath = `connectors/${string}/dab-config.json`;
+
 /** One item-relative definition part path. @internal */
 export type AppDefinitionPath =
-  (typeof APP_DEFINITION_PATHS)[keyof typeof APP_DEFINITION_PATHS];
+  | (typeof APP_DEFINITION_PATHS)[keyof typeof APP_DEFINITION_PATHS]
+  | ConnectorConfigPath;
 
-/** Every definition part path, in the order parts are reported. @internal */
+/** Every fixed definition part path, in the order parts are reported. @internal */
 export const ALL_APP_DEFINITION_PATHS: readonly AppDefinitionPath[] =
   Object.values(APP_DEFINITION_PATHS);
 

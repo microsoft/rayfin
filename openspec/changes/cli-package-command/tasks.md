@@ -56,3 +56,4 @@
 
 - [x] 7.1 Write `connectors` beside `services` in the definition `rayfin.yml`, as Fabric stores it (found by comparing with a committed item that has a `fabric-semanticmodel` connector).
 - [x] 7.2 Warn when the static build never loads `rayfin.config.json`: such an app deploys and imports cleanly but keeps calling the backend it was built against (found by a fabric-cicd deployment of a packaged item).
+- [x] 7.3 Include `connectors/<name>/dab-config.json` for every `graphql-entities` connector, generated with the same `generateConnectorDabConfigs` `rayfin up` uses, and fail with `connector-build-failed` when one cannot be generated or entity names collide. Found by a fabric-cicd deployment: without the file Fabric created the connector's GraphQL API with an empty schema and the app failed with "No schema document exists for this artifact", while the deploy reported success.

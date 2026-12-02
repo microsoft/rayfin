@@ -38,6 +38,8 @@ const RECOVERY_HINTS: Record<string, string> = {
   'static-build-failed':
     'Fix the static hosting build, or re-run with --skip-build to package the existing output.',
   'data-build-failed': 'Fix the data build or entity definitions, then re-run.',
+  'connector-build-failed':
+    "Fix the connector entity sources under rayfin/connectors/<name>/, then re-run. 'rayfin connector inspect' helps check the source.",
   'functions-build-failed':
     "Fix the functions build, then re-run. 'rayfin functions validate' reports deploy blockers.",
   'write-failed': 'Check that the --out folder is writable, then re-run.',

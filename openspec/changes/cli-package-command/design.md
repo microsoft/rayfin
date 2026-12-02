@@ -10,6 +10,7 @@ sales-leads.AppBackend/
 ├── rayfin.yml                    workload ServiceSettings, as YAML
 ├── frontend/static-app.zip
 ├── data/dab-config.json          { $schema, entities }
+├── connectors/<name>/dab-config.json   { $schema, entities }, per GraphQL connector
 └── functions/
     ├── functions-app.zip         bundled deploy package
     └── deploymetadata.json       { runtime, functionsMetadata }
@@ -75,6 +76,15 @@ The date is 1980-01-01, matching Fabric's own export.
 
 Only the known definition paths are written or removed.
 If `<name>.AppBackend/.platform` exists but is not an AppBackend, the run fails with `item-folder-conflict` instead of overwriting another item.
+
+### Connector schemas
+
+Fabric builds each GraphQL connector's API from `connectors/<name>/dab-config.json` in the definition, confirmed with `getDefinition` on an item deployed by `rayfin up`.
+`rayfin up` generates that file into the git-ignored `rayfin/.temp/connectors/<name>/` and posts it to the workload, so it never reached the package until it was added explicitly.
+`rayfin package` runs the same generator, applies the same reserved-name and cross-connector collision checks, and writes the file verbatim (byte-identical to Fabric's export).
+Unlike `rayfin up`, which warns and skips a connector whose generation fails, `rayfin package` fails: a definition without the schema imports successfully but leaves the connector unusable, which is the worst case for a CI gate.
+Function-bridge connectors (`fabric-semanticmodel`, `kusto`) have no entities and get no file.
+Configs for connectors removed from `rayfin.yml` are deleted from the item folder.
 
 ### Values Fabric normalizes on import
 

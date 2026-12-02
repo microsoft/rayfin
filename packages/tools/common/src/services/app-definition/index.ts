@@ -11,11 +11,13 @@ export {
   APP_BACKEND_FOLDER_SUFFIX,
   APP_BACKEND_ITEM_TYPE,
   APP_DEFINITION_PATHS,
+  CONNECTOR_CONFIGS_DIR,
+  connectorConfigPath,
   FABRIC_APP_METADATA_SCHEMA_URL,
   PLATFORM_SCHEMA_URL,
   RUNTIME_CONFIG_FILE_NAME,
 } from './layout.js';
-export type { AppDefinitionPath } from './layout.js';
+export type { AppDefinitionPath, ConnectorConfigPath } from './layout.js';
 export {
   buildDefinitionRayfinYml,
   isLogicalId,
