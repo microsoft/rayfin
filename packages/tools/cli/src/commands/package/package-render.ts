@@ -29,8 +29,12 @@ export interface PackageRenderContext {
 const RECOVERY_HINTS: Record<string, string> = {
   'project-not-found':
     "Run 'rayfin package' from inside a Rayfin project, or run 'rayfin init' to create one.",
+  'invalid-config':
+    "Fix rayfin/rayfin.yml, then re-run. These are the same checks 'rayfin up' runs.",
   'invalid-item-name':
-    'Pass a folder-safe name with --item-name, or fix `name` in rayfin/rayfin.yml.',
+    'Pass a folder-safe name with --item-name, or fix `id` in rayfin/rayfin.yml.',
+  'item-name-mismatch':
+    'Pass --item-name with that name to update the existing item, or delete that folder to replace it.',
   'invalid-logical-id':
     'Pass a GUID with --logical-id, or omit it to keep the existing one.',
   'item-folder-conflict':

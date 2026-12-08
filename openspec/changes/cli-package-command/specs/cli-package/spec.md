@@ -2,7 +2,7 @@
 
 ### Requirement: Package command writes an AppBackend definition
 
-The CLI SHALL provide `rayfin package --out <dir>` that builds the project and writes a Fabric AppBackend item definition to `<dir>/<name>.AppBackend/`, where `<name>` is `--item-name` or `name` from `rayfin.yml`.
+The CLI SHALL provide `rayfin package --out <dir>` that builds the project and writes a Fabric AppBackend item definition to `<dir>/<name>.AppBackend/`, where `<name>` is `--item-name` or `id` from `rayfin.yml`, the same default `rayfin up` uses for the item name.
 The command SHALL NOT authenticate or call Fabric.
 
 #### Scenario: Static app only
@@ -59,11 +59,30 @@ The written definition SHALL NOT contain environment-specific or secret values.
 
 #### Scenario: Secrets by name only
 
-- **WHEN** secrets are declared in `rayfin.yml` or present in `rayfin/.env.secrets`
+- **WHEN** secrets are declared under `secrets:` in `rayfin.yml`
 - **THEN** the definition `rayfin.yml` SHALL list them under `secrets` as sorted, unique `{ name }` entries without values
 - **AND** SHALL omit `auth.email.smtp.password` with a warning
 
+#### Scenario: Secret only in the local secrets file
+
+- **WHEN** a name is present in `rayfin/.env.secrets` but not declared in `rayfin.yml`
+- **THEN** the definition SHALL NOT list it
+- **AND** the CLI SHALL warn and point to `secrets:` in `rayfin.yml`
+
+### Requirement: Configuration is validated before building
+
+#### Scenario: Configuration rayfin up would reject
+
+- **WHEN** `rayfin.yml` fails the checks `rayfin up` runs (service dependencies, functions configuration including application auth, connectors including duplicate names)
+- **THEN** the CLI SHALL fail with `invalid-config` listing every error and a recovery hint, write nothing, and exit `1`
+- **AND** SHALL do so in `--dry-run` as well
+
 ### Requirement: Item identity is stable
+
+#### Scenario: Project already packaged under another name
+
+- **WHEN** `--item-name` is not given, `<id>.AppBackend` does not exist, and another AppBackend folder in `--out` has a display name equal to the project's `id` or `name`
+- **THEN** the CLI SHALL fail with `item-name-mismatch`, name that folder, hint to pass `--item-name`, and write nothing
 
 #### Scenario: Existing logical id kept
 
@@ -89,8 +108,13 @@ The written definition SHALL NOT contain environment-specific or secret values.
 
 #### Scenario: Unchanged source
 
-- **WHEN** the user runs `rayfin package` twice without source changes
+- **WHEN** the user runs `rayfin package` twice without source changes, including on machines in different time zones
 - **THEN** every part SHALL be reported `unchanged` on the second run and no file SHALL be rewritten
+
+#### Scenario: Text parts checked out with CRLF
+
+- **WHEN** a text part on disk differs from the computed one only by CRLF line endings
+- **THEN** the CLI SHALL report it `unchanged` and SHALL NOT rewrite it
 
 ### Requirement: Check and dry-run modes
 

@@ -56,8 +56,10 @@ import {
 /**
  * Timestamp written on every ZIP entry. It matches what Fabric writes when it
  * commits the item, so unchanged content produces byte-identical archives.
+ * UTC because the archiver encodes DOS time from UTC fields; a local-time date
+ * would shift with the machine's time zone and break `--check` across them.
  */
-export const DEFINITION_ZIP_ENTRY_DATE = new Date(1980, 0, 1, 0, 0, 0);
+export const DEFINITION_ZIP_ENTRY_DATE = new Date(Date.UTC(1980, 0, 1));
 
 /** Inputs for {@link createPackageDeps}. @internal */
 export interface PackageDepsOptions {
@@ -227,9 +229,10 @@ export function createPackageDeps(options: PackageDepsOptions): PackageDeps {
 }
 
 /**
- * Read the project, its recorded hosting URLs, and its secret names: those
- * declared in `rayfin.yml` plus those `rayfin up` applies from `.env.secrets`.
- * @internal
+ * Read the project, its recorded hosting URLs, and its secret names. Only the
+ * names declared in `rayfin.yml` go into the definition; names found only in
+ * the git-ignored `.env.secrets` are reported so the output does not depend on
+ * one machine. @internal
  */
 export async function readPackageProject(
   path: string
@@ -249,6 +252,7 @@ export async function readPackageProject(
   const config = loadRayfinConfig(projectRoot, { silent: true });
   if (!config) return null;
 
+  const declaredSecrets = readSecretNames(projectRoot);
   const environmentOrigins = listDeploymentsState(projectRoot)
     .deployments.map(({ record }) => record.hostingUrl)
     .filter((url): url is string => Boolean(url));
@@ -257,10 +261,10 @@ export async function readPackageProject(
     projectRoot,
     config,
     environmentOrigins,
-    secretNames: [
-      ...readSecretNames(projectRoot),
-      ...readSecretFileNames(join(projectRoot, 'rayfin', '.env.secrets')),
-    ],
+    secretNames: declaredSecrets,
+    undeclaredSecretNames: readSecretFileNames(
+      join(projectRoot, 'rayfin', '.env.secrets')
+    ).filter((name) => !declaredSecrets.includes(name)),
     packageVersions: resolveDeclaredPackageVersions(
       projectRoot,
       config.services
@@ -333,6 +337,13 @@ export function createDefinitionStore(outDir: string): DefinitionStore {
       const absolute = toAbsolute(path);
       rmSync(absolute, { force: true });
       removeEmptyParents(dirname(absolute), root);
+    },
+    async listFolders() {
+      if (!existsSync(root)) return [];
+      return readdirSync(root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort();
     },
     async list(dir) {
       const start = toAbsolute(dir);

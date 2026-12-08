@@ -9,8 +9,9 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { packageFolderWithOverrides } from '../../../utils/functions-utils.js';
 import {
   bundleReadsRuntimeConfig,
   createDefinitionStore,
@@ -100,5 +101,55 @@ describe('package host deps', () => {
       'const p="/rayfin.config.json"'
     );
     expect(bundleReadsRuntimeConfig(root)).toBe(true);
+  });
+
+  it('writes the same archive bytes in every time zone', async () => {
+    writeFileSync(join(root, 'index.html'), '<html></html>');
+    const originalTz = process.env.TZ;
+    const archives: Buffer[] = [];
+    try {
+      for (const tz of [
+        'UTC',
+        'America/New_York',
+        'America/Los_Angeles',
+        'Asia/Jerusalem',
+      ]) {
+        // The entry date is computed at module load, so load it fresh under
+        // each zone, as it would be on a developer machine or a CI runner.
+        process.env.TZ = tz;
+        vi.resetModules();
+        const { DEFINITION_ZIP_ENTRY_DATE } =
+          await import('../package-deps.js');
+        const zip = await packageFolderWithOverrides(
+          root,
+          {},
+          { entryDate: DEFINITION_ZIP_ENTRY_DATE }
+        );
+        try {
+          archives.push(readFileSync(zip.zipPath));
+        } finally {
+          zip.cleanup();
+        }
+      }
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
+
+    for (const archive of archives) {
+      expect(archive.equals(archives[0]!)).toBe(true);
+    }
+    // Local file header: DOS time at offset 10, date at 12. 1980-01-01 00:00.
+    expect(archives[0]!.readUInt16LE(10)).toBe(0);
+    expect(archives[0]!.readUInt16LE(12)).toBe((0 << 9) | (1 << 5) | 1);
+  }, 60_000);
+
+  it('lists only the folders directly under the output root', async () => {
+    const store = createDefinitionStore(join(root, 'out'));
+    expect(await store.listFolders()).toEqual([]);
+    await store.write('b.AppBackend/.platform', new Uint8Array());
+    await store.write('a.AppBackend/frontend/static-app.zip', new Uint8Array());
+
+    expect(await store.listFolders()).toEqual(['a.AppBackend', 'b.AppBackend']);
   });
 });

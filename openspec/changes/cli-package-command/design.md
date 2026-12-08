@@ -57,8 +57,20 @@ Stage-specific origins are the hosting URLs recorded in `.deployments.json` plus
 
 ### Secret names
 
-Names come from the `secrets:` list in `rayfin.yml` and from keys in `rayfin/.env.secrets` (what `rayfin up` applies), de-duplicated and sorted.
+Names come only from the committed `secrets:` list in `rayfin.yml`, de-duplicated and sorted.
+`rayfin/.env.secrets` is git-ignored, so a name found only there is left out with a warning; including it would make the definition depend on one developer's machine, give every importing workspace a blank secret, and make `--check` fail in CI.
 Values are never read into the definition.
+
+### Item name and validation match `rayfin up`
+
+The folder and display name default to `id`, as `rayfin up` names the item, so a packaged app lines up with the folder Fabric commits for its deployed item instead of creating a second AppBackend (with its own SQL database and functions item) on **Update from Git**.
+When `--item-name` is omitted and another AppBackend folder in `--out` carries the project's `id` or `name`, the run stops rather than guessing; a workspace folder legitimately holds many items, so only folders matching this project are considered.
+Before building, the run applies `validateServiceDependencies`, `validateFunctionsConfig`, and `validateConnectors`, the checks `rayfin up` runs, in every mode including `--dry-run`.
+
+### Cross-machine reproducibility
+
+Archive entries use `Date.UTC(1980, 0, 1)`: the archiver encodes DOS time from UTC fields, so a local-time date produced different bytes in different time zones.
+Text parts are compared with CRLF normalized to LF, because Git for Windows checks them out with CRLF by default; archives stay byte-compared, and the guide recommends `eol=lf` for sources.
 
 ### Workflow in `common`, I/O in the host
 

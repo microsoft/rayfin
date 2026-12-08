@@ -21,7 +21,7 @@ export type PackageMode = 'write' | 'check' | 'plan';
 export interface PackageRequest {
   projectPath: string;
   mode: PackageMode;
-  /** Overrides the item display name, which defaults to `rayfin.yml` `name`. */
+  /** Overrides the item display name, which defaults to `rayfin.yml` `id`, as `rayfin up` does. */
   itemName?: string;
   /** Overrides the logical id; otherwise the existing one is kept. */
   logicalId?: string;
@@ -35,8 +35,13 @@ export interface PackageProject {
   config: RayfinConfig;
   /** Hosting URLs recorded for this project's deployments. */
   environmentOrigins: string[];
-  /** Declared secret names. Values never cross this boundary. */
+  /** Secret names declared under `secrets:` in `rayfin.yml`. Values never cross this boundary. */
   secretNames: string[];
+  /**
+   * Names present only in the local, git-ignored `rayfin/.env.secrets`. They
+   * are left out of the definition so it does not depend on one machine.
+   */
+  undeclaredSecretNames: string[];
   /** Versions recorded in `.fabric-app-metadata.json`. */
   packageVersions: Record<string, string>;
 }
@@ -103,6 +108,8 @@ export interface DefinitionStore {
   remove(path: string): Promise<void>;
   /** Files under `dir`, recursively, as `/`-separated paths relative to the root. */
   list(dir: string): Promise<string[]>;
+  /** Names of the folders directly under the root; empty when it does not exist. */
+  listFolders(): Promise<string[]>;
 }
 
 /** Capabilities required by the package workflow. @internal */

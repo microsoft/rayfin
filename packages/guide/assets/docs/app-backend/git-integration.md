@@ -52,7 +52,8 @@ The definition is deliberately stage-neutral:
 - `rayfin.yml` keeps only the settings the workload reads.
   Local build settings such as `path`, `folder`, and `buildCommand` are left out.
 - Redirect URIs for Fabric-assigned hosting URLs (`*.fabricapps.net`) and for workspaces you deployed to with `rayfin up` are left out, because each workspace gets its own.
-- Secrets are listed by name only.
+- Secrets are listed by name only, and only those declared under `secrets:` in `rayfin.yml`.
+  A name that exists only in your local `rayfin/.env.secrets` is left out with a warning, because that file is not committed and the definition must not depend on one machine.
   See [Set secret values after the import](#set-secret-values-after-the-import).
 - `rayfin.config.json`, `.env` files, publishable keys, and tenant, workspace, and item ids are never written.
 
@@ -79,6 +80,10 @@ For example, an item with data enabled gets its own SQL database in each workspa
 
 ## Keeping the item identity stable
 
+The item folder is named after `id` in `rayfin.yml`, the same name `rayfin up` gives the item, so packaging an app that `rayfin up` already deployed lines up with the folder Fabric committed for it.
+If the output folder already holds an item for this project under a different name, for example one written with an earlier `--item-name`, `rayfin package` stops instead of writing a second folder that Fabric would import as a second item.
+Pass `--item-name` with that name to keep updating it.
+
 `.platform` carries a `logicalId` that Fabric uses to match the folder to an item in the workspace.
 On the first run `rayfin package` generates one; after that it keeps whatever is in the existing `.platform`, including one Fabric wrote, so **Update from Git** updates the same item instead of creating a new one.
 Pass `--logical-id <guid>` only when you need to match a specific existing item.
@@ -95,12 +100,22 @@ npx rayfin package --out ../fabric-workspace --check
 `--check` builds the app and compares the result with the committed folder without writing anything.
 It exits with `1` when the folder is out of date, and `--json` reports which parts differ.
 
+Text parts (`.platform`, `rayfin.yml`, and the JSON files) are compared ignoring line endings, so a Windows checkout with `core.autocrlf=true` still passes.
+The archives are compared byte for byte, and they are built from your source files, so check sources out with LF line endings on every machine that runs the build.
+Add this to the app repository's `.gitattributes`:
+
+```text
+* text=auto eol=lf
+```
+
+Before building, `rayfin package` runs the same `rayfin.yml` checks as `rayfin up` (service dependencies, functions authentication, and connectors), so a configuration that `rayfin up` would reject fails here instead of during **Update from Git**.
+
 ## Options
 
 | Option | Description |
 | --- | --- |
 | `-o, --out <dir>` | Folder synced by Git integration. The item is written to `<dir>/<name>.AppBackend`. Required. |
-| `--item-name <name>` | Item display name. Defaults to `name` in `rayfin.yml`. |
+| `--item-name <name>` | Item display name. Defaults to `id` in `rayfin.yml`, the same name `rayfin up` uses. |
 | `--logical-id <guid>` | Logical id for `.platform`. Defaults to the existing one, or a new GUID. |
 | `--skip-build` | Package existing build output without running build commands. |
 | `--check` | Build and compare with the folder without writing. Exits `1` when out of date. |

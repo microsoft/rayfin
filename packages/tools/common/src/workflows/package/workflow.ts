@@ -1,6 +1,13 @@
-import { CONNECTOR_CATALOG } from '../../config/index.js';
+import {
+  CONNECTOR_CATALOG,
+  validateConnectors,
+  validateFunctionsConfig,
+  validateServiceDependencies,
+  type RayfinConfig,
+} from '../../config/index.js';
 import {
   ALL_APP_DEFINITION_PATHS,
+  APP_BACKEND_FOLDER_SUFFIX,
   APP_BACKEND_ITEM_TYPE,
   APP_DEFINITION_PATHS,
   buildDefinitionRayfinYml,
@@ -66,13 +73,22 @@ export const runPackageWorkflow: Workflow<
       );
     }
 
-    const itemName =
-      request.itemName ?? project.config.name ?? project.config.id;
+    const configErrors = validateProjectConfig(project.config);
+    if (configErrors.length > 0) {
+      return failed(
+        'invalid-config',
+        `rayfin.yml has validation errors:\n${configErrors.map((error) => `  • ${error}`).join('\n')}`
+      );
+    }
+
+    // Same default as `rayfin up`, so the folder matches what Fabric commits
+    // for an item that `rayfin up` deployed.
+    const itemName = request.itemName ?? project.config.id;
     const nameProblem = validateItemDisplayName(itemName ?? '');
     if (!itemName || nameProblem) {
       return failed(
         'invalid-item-name',
-        nameProblem ?? 'The project has no name in rayfin.yml.'
+        nameProblem ?? 'The project has no id in rayfin.yml.'
       );
     }
     if (request.logicalId !== undefined && !isLogicalId(request.logicalId)) {
@@ -88,6 +104,15 @@ export const runPackageWorkflow: Workflow<
     const existingPlatform = await deps.output.read(
       partPath(APP_DEFINITION_PATHS.platform)
     );
+    if (!existingPlatform && request.itemName === undefined) {
+      const other = await findProjectUnderOtherName(project, itemName, deps);
+      if (other) {
+        return failed(
+          'item-name-mismatch',
+          `${itemFolderName(other)} in the output folder looks like this project under another name, so writing ${itemFolder} would make Fabric create a second item.`
+        );
+      }
+    }
     const identity = resolveIdentity(
       request,
       existingPlatform,
@@ -177,7 +202,7 @@ export const runPackageWorkflow: Workflow<
       }
       const status = !existing
         ? 'created'
-        : sameBytes(existing, content)
+        : sameContent(path, existing, content)
           ? 'unchanged'
           : 'updated';
       parts.push({ path, status, bytes: content.byteLength });
@@ -354,6 +379,12 @@ async function buildParts(
     secretNames: project.secretNames,
   });
   warnings.push(...yml.warnings);
+  if (project.undeclaredSecretNames.length > 0) {
+    warnings.push(
+      `Left out secrets that are only in rayfin/.env.secrets: ${project.undeclaredSecretNames.join(', ')}. ` +
+        'Declare them under secrets: in rayfin.yml so every workspace that imports the item gets them.'
+    );
+  }
   parts.set(APP_DEFINITION_PATHS.rayfinYml, encoder.encode(yml.content));
 
   if (services.staticHosting) {
@@ -460,6 +491,72 @@ async function runArtifactStep<T>(
   } catch (error) {
     throw new StepFailure(code, `${label} failed: ${messageOf(error)}`, error);
   }
+}
+
+/** The same checks `rayfin up` runs before it touches Fabric. */
+function validateProjectConfig(config: RayfinConfig): string[] {
+  const errors: string[] = [];
+  for (const error of validateServiceDependencies({
+    dataEnabled: config.services.data?.enabled === true,
+    storageEnabled: config.services.storage?.enabled === true,
+  })) {
+    errors.push(`${error.message} ${error.hint}`);
+  }
+  for (const error of validateFunctionsConfig(config.services.functions)) {
+    errors.push(`${error.field}: ${error.message}`);
+  }
+  for (const error of validateConnectors(config.connectors)) {
+    errors.push(`connectors.${error.sourceName}: ${error.message}`);
+  }
+  return errors;
+}
+
+/**
+ * An item folder for this project written under a different name, found by
+ * the display name in its `.platform` matching the project's `id` or `name`.
+ */
+async function findProjectUnderOtherName(
+  project: PackageProject,
+  itemName: string,
+  deps: PackageDeps
+): Promise<string | undefined> {
+  const projectNames = new Set(
+    [project.config.id, project.config.name]
+      .filter((name): name is string => typeof name === 'string')
+      .map((name) => name.toLowerCase())
+  );
+  for (const folder of await deps.output.listFolders()) {
+    if (!folder.endsWith(APP_BACKEND_FOLDER_SUFFIX)) continue;
+    const platform = await deps.output.read(`${folder}/.platform`);
+    const fields = platform
+      ? parsePlatformFile(decoder.decode(platform))
+      : null;
+    if (fields?.type !== APP_BACKEND_ITEM_TYPE) continue;
+    const displayName =
+      fields.displayName ?? folder.slice(0, -APP_BACKEND_FOLDER_SUFFIX.length);
+    const lower = displayName.toLowerCase();
+    if (lower !== itemName.toLowerCase() && projectNames.has(lower)) {
+      return displayName;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Compare a part with what is on disk. Text parts ignore CRLF line endings,
+ * which Git checks out on Windows by default (`core.autocrlf=true`).
+ */
+function sameContent(
+  path: AppDefinitionPath,
+  existing: Uint8Array,
+  content: Uint8Array
+): boolean {
+  if (sameBytes(existing, content)) return true;
+  if (path.endsWith('.zip')) return false;
+  return (
+    decoder.decode(existing).replace(/\r\n/g, '\n') ===
+    decoder.decode(content).replace(/\r\n/g, '\n')
+  );
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

@@ -37,7 +37,7 @@ export function createPackageCommand(): Command {
     )
     .option(
       '--item-name <name>',
-      'Display name of the Fabric item (defaults to name in rayfin.yml when omitted)'
+      'Display name of the Fabric item (defaults to id in rayfin.yml, as rayfin up does)'
     )
     .option(
       '--logical-id <guid>',
