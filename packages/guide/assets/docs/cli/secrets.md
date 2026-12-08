@@ -27,8 +27,10 @@ Every `secret` command resolves the remote endpoint from your active deployment.
 
 ```text
 ❌ No remote endpoint configured
-   Run 'npx rayfin up' first to deploy your item to Fabric.
+   Run 'rayfin up' first to deploy your item to Fabric, or pass --workspace-id <id> and --item-id <id> to target an item that already exists.
 ```
+
+To manage secrets on an item this project did not deploy, see [Targeting an existing item](#targeting-an-existing-item).
 
 ## Setting a secret
 
@@ -103,6 +105,27 @@ npx rayfin secret delete OPENAI_KEY --yes    # skips the prompt (-y)
 
 Deleting a secret that does not exist reports a not-found error — run `npx rayfin secret list` to see what is currently stored.
 
+## Targeting an existing item
+
+An item that reaches a workspace through a [Fabric deployment pipeline](../app-backend/deployment-pipelines.md), Git integration or a deployment tool arrives with its secret **names** but no **values**. Values never travel with the item definition. Until they are set, functions that read those secrets fail in that workspace.
+
+Your project has no recorded deployment for such an item, so name it directly with `--workspace-id` and `--item-id`. All three subcommands accept them:
+
+```bash
+# Set the Test stage's value after promoting from Dev
+echo "$OPENAI_KEY_TEST" | npx rayfin secret set OPENAI_KEY --stdin \
+  --workspace-id <test-workspace-id> --item-id <test-item-id>
+
+# Check which secrets the Prod item has
+npx rayfin secret list --workspace-id <prod-workspace-id> --item-id <prod-item-id>
+```
+
+- Both values are IDs (GUIDs), not names. The Fabric REST API lists a workspace's items with their IDs: `GET /v1/workspaces/{workspaceId}/items?type=AppBackend`.
+- `--workspace-id` falls back to the `RAYFIN_WORKSPACE_ID` environment variable, so a pipeline that already sets it only needs `--item-id`.
+- `--workspace-id` without `--item-id` is refused. The CLI does not fall back to your recorded deployment, because that would write the secret to a different item from the one you named.
+- The command only changes the item. It does not edit `rayfin/rayfin.yml` or regenerate `secrets.generated.ts`, so `--describe` is not accepted with `--item-id`. Declare a new secret in your project first (`npx rayfin secret set <name>` against your own deployment), promote, then set its value on each stage.
+- A promoted item is a separate item in each stage, so repeat the command once per stage.
+
 ## Reading secrets from functions
 
 Server-side functions read secrets at runtime as typed properties on `ctx.Secrets`, which resolve against the deployed item's secret bag and fall back to `process.env`. Set a secret with `npx rayfin secret set <name>`, then read it by the same name inside your handler:
@@ -158,7 +181,7 @@ npx rayfin secret set OPENAI_KEY --stdin --json < key.txt
 
 ### No remote endpoint configured
 
-Run `npx rayfin up` first to deploy your item, then retry. Secrets cannot be managed before an initial deployment exists.
+Run `npx rayfin up` first to deploy your item, then retry. If the item already exists in Fabric but this project did not deploy it (a promoted Test or Prod item, or a fresh CI checkout), pass `--workspace-id` and `--item-id` instead. See [Targeting an existing item](#targeting-an-existing-item).
 
 ### Authentication failed
 

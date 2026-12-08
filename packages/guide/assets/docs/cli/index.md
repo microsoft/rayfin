@@ -98,6 +98,8 @@ Secrets are encrypted values stored on your deployed Rayfin item and read at run
 | `npx rayfin secret list` | List secret names and their created/updated timestamps (values are never returned). |
 | `npx rayfin secret delete <name>` | Delete a secret from the deployed item. Add `-y, --yes` to skip the confirmation prompt. |
 
+Every `secret` subcommand accepts `--workspace-id <id>` and `--item-id <id>` to target an item this project did not deploy, such as one promoted to a Test or Prod workspace. See [Targeting an existing item](./secrets.md#targeting-an-existing-item).
+
 ## Update the CLI
 
 To get the latest version of the Rayfin CLI and its dependencies:

@@ -648,6 +648,7 @@ describe('rayfin secret', () => {
         );
         if (argv.includes('list')) {
           mocks.hasRemoteEndpoint.mockReturnValue(false);
+          mocks.getRemoteEndpoint.mockReturnValue(undefined);
         }
         const exitSpy = vi
           .spyOn(process, 'exit')
@@ -707,6 +708,210 @@ describe('rayfin secret', () => {
         ...getErrorLines(),
       ].join('\n');
       expect(surfaced).not.toContain('super-secret');
+    });
+  });
+
+  /**
+   * An item created in a Test or Prod workspace by a deployment pipeline or
+   * Git integration has its secret names but no values, and this project has
+   * no recorded deployment for it. `--workspace-id` / `--item-id` address it
+   * directly.
+   */
+  describe('targeting an existing item with --item-id', () => {
+    const WORKSPACE_ID = '11111111-2222-3333-4444-555555555555';
+    const ITEM_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const ITEM_PATH = `/workspaces/${WORKSPACE_ID}/appBackends/${ITEM_ID}`;
+    let originalWorkspaceEnv: string | undefined;
+
+    beforeEach(() => {
+      originalWorkspaceEnv = process.env.RAYFIN_WORKSPACE_ID;
+      delete process.env.RAYFIN_WORKSPACE_ID;
+      // No deployment recorded: a fresh CI checkout, or a stage this project
+      // never ran `rayfin up` against.
+      mocks.hasRemoteEndpoint.mockReturnValue(false);
+      mocks.getRemoteEndpoint.mockReturnValue(undefined);
+      Object.defineProperty(process.stdin, 'isTTY', {
+        configurable: true,
+        value: false,
+      });
+      Object.defineProperty(process.stdin, Symbol.asyncIterator, {
+        configurable: true,
+        value: async function* () {
+          yield 'prod-value\n';
+        },
+      });
+    });
+
+    afterEach(() => {
+      if (originalWorkspaceEnv === undefined) {
+        delete process.env.RAYFIN_WORKSPACE_ID;
+      } else {
+        process.env.RAYFIN_WORKSPACE_ID = originalWorkspaceEnv;
+      }
+    });
+
+    it('sets a secret on the named item without a recorded deployment', async () => {
+      await makeRoot().parseAsync(
+        [
+          'secret',
+          'set',
+          'API_KEY',
+          '--stdin',
+          '--workspace-id',
+          WORKSPACE_ID,
+          '--item-id',
+          ITEM_ID,
+        ],
+        { from: 'user' }
+      );
+
+      expect(mocks.applySecretsToRemoteEndpoint).toHaveBeenCalledWith(
+        expect.objectContaining({
+          itemEndpoint: expect.stringMatching(new RegExp(`${ITEM_PATH}$`)),
+          secrets: [{ name: 'API_KEY', value: 'prod-value' }],
+        })
+      );
+    });
+
+    it('leaves rayfin.yml and the generated types alone after a set', async () => {
+      await makeRoot().parseAsync(
+        [
+          'secret',
+          'set',
+          'API_KEY',
+          '--stdin',
+          '--workspace-id',
+          WORKSPACE_ID,
+          '--item-id',
+          ITEM_ID,
+        ],
+        { from: 'user' }
+      );
+
+      expect(mocks.upsertSecretMetadata).not.toHaveBeenCalled();
+      expect(mocks.generateSecretsTypes).not.toHaveBeenCalled();
+    });
+
+    it('takes the workspace from RAYFIN_WORKSPACE_ID when only --item-id is passed', async () => {
+      process.env.RAYFIN_WORKSPACE_ID = WORKSPACE_ID;
+
+      await makeRoot().parseAsync(['secret', 'list', '--item-id', ITEM_ID], {
+        from: 'user',
+      });
+
+      expect(mocks.getSecretsFromRemoteEndpoint).toHaveBeenCalledWith(
+        expect.objectContaining({
+          itemEndpoint: expect.stringMatching(new RegExp(`${ITEM_PATH}$`)),
+        })
+      );
+    });
+
+    it('deletes from the named item and keeps the project metadata', async () => {
+      await makeRoot().parseAsync(
+        [
+          'secret',
+          'delete',
+          'API_KEY',
+          '--yes',
+          '--workspace-id',
+          WORKSPACE_ID,
+          '--item-id',
+          ITEM_ID,
+        ],
+        { from: 'user' }
+      );
+
+      expect(mocks.deleteSecretFromRemoteEndpoint).toHaveBeenCalledWith(
+        expect.objectContaining({
+          itemEndpoint: expect.stringMatching(new RegExp(`${ITEM_PATH}$`)),
+          name: 'API_KEY',
+        })
+      );
+      expect(mocks.removeSecretMetadata).not.toHaveBeenCalled();
+      expect(mocks.generateSecretsTypes).not.toHaveBeenCalled();
+    });
+
+    it('refuses --workspace-id without --item-id instead of using the recorded deployment', async () => {
+      mocks.hasRemoteEndpoint.mockReturnValue(true);
+      mocks.getRemoteEndpoint.mockReturnValue('https://example.invalid/item');
+
+      await expect(
+        makeRoot().parseAsync(
+          [
+            'secret',
+            'set',
+            'API_KEY',
+            '--stdin',
+            '--workspace-id',
+            WORKSPACE_ID,
+          ],
+          { from: 'user' }
+        )
+      ).rejects.toBeInstanceOf(CliHandledError);
+
+      expect(mocks.applySecretsToRemoteEndpoint).not.toHaveBeenCalled();
+      expect(getErrorLines().join('\n')).toContain(
+        '--workspace-id requires --item-id'
+      );
+    });
+
+    it('refuses --item-id when no workspace is given', async () => {
+      await expect(
+        makeRoot().parseAsync(['secret', 'list', '--item-id', ITEM_ID], {
+          from: 'user',
+        })
+      ).rejects.toBeInstanceOf(CliHandledError);
+
+      expect(mocks.getSecretsFromRemoteEndpoint).not.toHaveBeenCalled();
+      expect(getErrorLines().join('\n')).toContain('RAYFIN_WORKSPACE_ID');
+    });
+
+    it('refuses an item name where an ID is expected', async () => {
+      await expect(
+        makeRoot().parseAsync(
+          [
+            'secret',
+            'list',
+            '--workspace-id',
+            WORKSPACE_ID,
+            '--item-id',
+            'sales-leads',
+          ],
+          { from: 'user' }
+        )
+      ).rejects.toBeInstanceOf(CliHandledError);
+
+      expect(mocks.getSecretsFromRemoteEndpoint).not.toHaveBeenCalled();
+      expect(getErrorLines().join('\n')).toContain('is not a GUID');
+    });
+
+    it('points at --item-id when nothing is deployed and no target is passed', async () => {
+      await expect(
+        makeRoot().parseAsync(['secret', 'list'], { from: 'user' })
+      ).rejects.toBeInstanceOf(CliHandledError);
+
+      const lines = getErrorLines().join('\n');
+      expect(lines).toContain('No remote endpoint configured');
+      expect(lines).toContain('--item-id');
+    });
+
+    it('reports the failure code in --json mode', async () => {
+      const stdout = vi
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+
+      await expect(
+        makeRoot().parseAsync(
+          ['--json', 'secret', 'list', '--workspace-id', WORKSPACE_ID],
+          { from: 'user' }
+        )
+      ).rejects.toBeInstanceOf(CliHandledError);
+
+      const written = stdout.mock.calls.map((call) => String(call[0])).join('');
+      expect(JSON.parse(written)).toMatchObject({
+        status: 'error',
+        code: 'item-id-required',
+      });
     });
   });
 });
