@@ -31,6 +31,10 @@
       "import": "./dist/external/fabric/index.js",
       "types": "./dist/external/fabric/index.d.ts"
     },
+    "./_internal/services/app-definition": {
+      "import": "./dist/services/app-definition/index.js",
+      "types": "./dist/services/app-definition/index.d.ts"
+    },
     "./_internal/services/auth": {
       "import": "./dist/services/auth/index.js",
       "types": "./dist/services/auth/index.d.ts"

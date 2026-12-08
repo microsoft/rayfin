@@ -124,6 +124,43 @@ describe('functions-utils', () => {
       return buffer.includes(Buffer.from(name, 'utf8'));
     }
 
+    it('produces byte-identical archives for identical content when entryDate is set', async () => {
+      const second = join(testDir, 'second');
+      const first = join(testDir, 'first');
+      const names = Array.from(
+        { length: 40 },
+        (_, i) => `f${String(i).padStart(2, '0')}.js`
+      );
+      // Large files first: concurrent stats would let small ones finish ahead.
+      const size = (i: number) => (i % 2 === 0 ? 200_000 : 1);
+      for (const [dir, order] of [
+        [first, names],
+        [second, [...names].reverse()],
+      ] as const) {
+        mkdirSync(join(dir, 'nested'), { recursive: true });
+        writeFileSync(join(dir, 'nested', 'z.js'), 'z');
+        for (const name of order) {
+          const i = names.indexOf(name);
+          writeFileSync(join(dir, name), 'x'.repeat(size(i)));
+        }
+      }
+      utimesSync(
+        join(second, 'f00.js'),
+        new Date(2001, 1, 1),
+        new Date(2001, 1, 1)
+      );
+      const entryDate = new Date(1980, 0, 1);
+
+      const { buffer: one } = await packageToBuffer(first, {}, { entryDate });
+      const { buffer: two } = await packageToBuffer(second, {}, { entryDate });
+
+      expect(one.equals(two)).toBe(true);
+      expect(readZipEntries(one).map((entry) => entry.name)).toEqual([
+        ...names,
+        'nested/z.js',
+      ]);
+    });
+
     it('produces a valid zip on disk and reports its byte length', async () => {
       writeFileSync(join(testDir, 'index.ts'), 'export {}');
       writeFileSync(join(testDir, 'package.json'), '{"name":"x"}');

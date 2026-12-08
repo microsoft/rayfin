@@ -295,6 +295,11 @@ export interface PrepareFunctionsDeployOptions {
    * and declaration maps, TypeScript build state, and root tooling paths.
    */
   isCompiledZip?: boolean;
+  /**
+   * Fixed entry timestamp for a reproducible ZIP. Used when the package is
+   * committed to source control rather than uploaded.
+   */
+  zipEntryDate?: Date;
 }
 
 /**
@@ -337,6 +342,7 @@ export async function prepareFunctionsDeployPackage(
       excludeFileSuffixes: FUNCTIONS_COMPILED_DEPLOY_EXCLUDE_SUFFIXES,
       excludeRootPaths: FUNCTIONS_COMPILED_DEPLOY_EXCLUDE_ROOT_PATHS,
     }),
+    ...(options.zipEntryDate && { entryDate: options.zipEntryDate }),
   };
 
   // ── Validate folder structure + dep portability ─────────────────
@@ -412,6 +418,7 @@ export async function prepareFunctionsDeployPackage(
       deployHostJson,
       log,
       verbose,
+      zipEntryDate: options.zipEntryDate,
     });
   }
 
@@ -474,6 +481,7 @@ async function packageBundledDeploy(args: {
   deployHostJson: string;
   log: FunctionsDeployLogger;
   verbose: (...args: unknown[]) => void;
+  zipEntryDate?: Date;
 }): Promise<PreparedFunctionsDeployPackage> {
   const {
     functionsDir,
@@ -482,6 +490,7 @@ async function packageBundledDeploy(args: {
     deployHostJson,
     log,
     verbose,
+    zipEntryDate,
   } = args;
 
   log('📦 Bundling functions for deploy...');
@@ -522,7 +531,11 @@ async function packageBundledDeploy(args: {
       }
       log(`📂 Bundle retained for inspection: ${bundle.retainedDir}`);
     }
-    const zip = await packageFolderWithOverrides(bundle.stageDir, overrides);
+    const zip = zipEntryDate
+      ? await packageFolderWithOverrides(bundle.stageDir, overrides, {
+          entryDate: zipEntryDate,
+        })
+      : await packageFolderWithOverrides(bundle.stageDir, overrides);
 
     return {
       zip,
