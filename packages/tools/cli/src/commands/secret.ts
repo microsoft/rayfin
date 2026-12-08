@@ -21,14 +21,15 @@ import {
   isInteractive,
   modeError,
   modeLog,
+  type OutputMode,
   resolveOutputMode,
   resolveRootOutputFlags,
 } from '../utils/output-mode.js';
-import {
-  getRemoteEndpoint,
-  hasRemoteEndpoint,
-} from '../utils/remote-endpoint-utils.js';
 import { HttpError } from '../utils/retry-utils.js';
+import {
+  resolveSecretTarget,
+  type SecretTargetOptions,
+} from '../utils/secret-target.js';
 import { generateSecretsTypes } from '../utils/secrets-types-generator.js';
 
 /**
@@ -97,14 +98,56 @@ function parseSecretsFromEnvFile(envContent: string): Array<{
 }
 
 /**
+ * Adds the flags that point a `secret` subcommand at an existing item
+ * instead of the deployment recorded by `rayfin up`.
+ */
+function withTargetOptions(command: Command): Command {
+  return command
+    .option(
+      '--workspace-id <id>',
+      'ID of the workspace that holds the item (with --item-id; defaults to RAYFIN_WORKSPACE_ID)'
+    )
+    .option(
+      '--item-id <id>',
+      "ID of an existing Rayfin item to target instead of this project's deployment"
+    );
+}
+
+/**
+ * Resolves the item to act on, or reports why it can't be resolved and
+ * throws. An explicitly targeted item is one this project did not
+ * necessarily deploy, so callers leave the project's `rayfin.yml` and
+ * generated secret types alone for it.
+ */
+function requireSecretTarget(
+  mode: OutputMode,
+  options: SecretTargetOptions
+): { itemEndpoint: string; explicit: boolean } {
+  const target = resolveSecretTarget(options);
+  if (!target.ok) {
+    modeError(mode, `❌ ${target.message}`);
+    modeError(mode, `   ${target.hint}`);
+    return emitJsonError(mode, target.message, {
+      code: target.code,
+      hint: target.hint,
+    });
+  }
+  return {
+    itemEndpoint: target.itemEndpoint,
+    explicit: target.source === 'explicit',
+  };
+}
+
+/**
  * Root-level 'secret' command for managing secrets on the deployed Rayfin item.
  * Includes 'set' and 'list' subcommands.
  */
 export const secretCommand = new Command('secret')
   .description('Manage secrets for deployed Rayfin items')
   .addCommand(
-    new Command('set')
-      .argument('[name]', 'The name of the secret to set')
+    withTargetOptions(
+      new Command('set').argument('[name]', 'The name of the secret to set')
+    )
       .option(
         '--describe [description]',
         'Description for this secret in rayfin/rayfin.yml; must use = syntax: --describe="My description"'
@@ -122,9 +165,13 @@ export const secretCommand = new Command('secret')
             modeLog(mode, ...args);
           }
         };
-        const options = this.optsWithGlobals() as {
+        const options = this.optsWithGlobals() as SecretTargetOptions & {
           stdin?: boolean;
           envFile?: string;
+        };
+        const targetOptions: SecretTargetOptions = {
+          workspaceId: options.workspaceId,
+          itemId: options.itemId,
         };
         const describeOption = this.optsWithGlobals().describe as
           | string
@@ -195,41 +242,17 @@ export const secretCommand = new Command('secret')
             throw new CliHandledError(new Error('Secret name is required'));
           }
 
-          // ── Validate remote endpoint ──────────────────────────────
-          if (!hasRemoteEndpoint()) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'No remote endpoint configured. Run "rayfin up" first.'
-              );
-            }
-            modeError(mode, '❌ No remote endpoint configured');
-            modeError(
-              mode,
-              "   Run 'rayfin up' first to deploy your item to Fabric."
-            );
-            throw new CliHandledError(
-              new Error('No remote endpoint configured')
-            );
-          }
+          // ── Resolve the target item ───────────────────────────────
+          const target = requireSecretTarget(mode, targetOptions);
+          const itemEndpoint = target.itemEndpoint;
 
-          const itemEndpoint = getRemoteEndpoint();
-          if (!itemEndpoint) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'Could not construct secrets endpoint from deployment registry.'
-              );
-            }
+          if (target.explicit && describeOption !== undefined) {
+            modeError(mode, '❌ --describe cannot be used with --item-id');
             modeError(
               mode,
-              '❌ Could not construct secrets endpoint from deployment registry.'
+              "   --describe records the secret in this project's rayfin/rayfin.yml. Drop it to set only the value on the targeted item."
             );
-            throw new CliHandledError(
-              new Error(
-                'Could not construct secrets endpoint from deployment registry'
-              )
-            );
+            emitJsonError(mode, '--describe cannot be used with --item-id');
           }
 
           verboseLog('Item endpoint:', itemEndpoint);
@@ -341,26 +364,31 @@ export const secretCommand = new Command('secret')
 
           const response = responses[0];
 
-          const metadataResult = upsertSecretMetadata(
-            secretName,
-            process.cwd(),
-            description
-          );
-          if (metadataResult.status === 'added') {
-            modeLog(
-              mode,
-              `📝 Added secret metadata for "${secretName}" to rayfin/rayfin.yml`
+          // An explicitly targeted item only receives the value. Its secret
+          // names came from the definition that created it, so the project's
+          // rayfin.yml and generated types are left as they are.
+          if (!target.explicit) {
+            const metadataResult = upsertSecretMetadata(
+              secretName,
+              process.cwd(),
+              description
             );
-          }
+            if (metadataResult.status === 'added') {
+              modeLog(
+                mode,
+                `📝 Added secret metadata for "${secretName}" to rayfin/rayfin.yml`
+              );
+            }
 
-          // Keep the generated secrets type in step with rayfin.yml so
-          // functions can reference the new secret without hard-coding its name.
-          const typesResult = generateSecretsTypes(process.cwd());
-          if (typesResult.status === 'written') {
-            modeLog(
-              mode,
-              `🧬 Updated secret types in rayfin/functions/src/secrets.generated.ts`
-            );
+            // Keep the generated secrets type in step with rayfin.yml so
+            // functions can reference the new secret without hard-coding its name.
+            const typesResult = generateSecretsTypes(process.cwd());
+            if (typesResult.status === 'written') {
+              modeLog(
+                mode,
+                `🧬 Updated secret types in rayfin/functions/src/secrets.generated.ts`
+              );
+            }
           }
 
           modeLog(
@@ -391,7 +419,7 @@ export const secretCommand = new Command('secret')
       })
   )
   .addCommand(
-    new Command('list')
+    withTargetOptions(new Command('list'))
       .description('List all secrets (names and timestamps only, no values)')
       .action(async function (this: Command) {
         const rootFlags = resolveRootOutputFlags(this);
@@ -404,45 +432,14 @@ export const secretCommand = new Command('secret')
           }
         };
 
+        const targetOptions = this.optsWithGlobals() as SecretTargetOptions;
+
         try {
           verboseLog('Retrieving secrets...');
 
-          // ── Validate remote endpoint ──────────────────────────────
-          if (!hasRemoteEndpoint()) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'No remote endpoint configured. Run "rayfin up" first.'
-              );
-            }
-            modeError(mode, '❌ No remote endpoint configured');
-            modeError(
-              mode,
-              "   Run 'rayfin up' first to deploy your item to Fabric."
-            );
-            throw new CliHandledError(
-              new Error('No remote endpoint configured')
-            );
-          }
-
-          const itemEndpoint = getRemoteEndpoint();
-          if (!itemEndpoint) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'Could not construct secrets endpoint from deployment registry.'
-              );
-            }
-            modeError(
-              mode,
-              '❌ Could not construct secrets endpoint from deployment registry.'
-            );
-            throw new CliHandledError(
-              new Error(
-                'Could not construct secrets endpoint from deployment registry'
-              )
-            );
-          }
+          // ── Resolve the target item ───────────────────────────────
+          const target = requireSecretTarget(mode, targetOptions);
+          const itemEndpoint = target.itemEndpoint;
 
           verboseLog('Item endpoint:', itemEndpoint);
 
@@ -504,8 +501,12 @@ export const secretCommand = new Command('secret')
       })
   )
   .addCommand(
-    new Command('delete')
-      .argument('<name>', 'The name of the secret to delete')
+    withTargetOptions(
+      new Command('delete').argument(
+        '<name>',
+        'The name of the secret to delete'
+      )
+    )
       .option('-y, --yes', 'Skip the confirmation prompt', false)
       .description('Delete a secret from the deployed Rayfin item')
       .action(async function (this: Command, name: string) {
@@ -518,47 +519,20 @@ export const secretCommand = new Command('secret')
             modeLog(mode, ...args);
           }
         };
-        const options = this.optsWithGlobals() as { yes?: boolean };
+        const options = this.optsWithGlobals() as SecretTargetOptions & {
+          yes?: boolean;
+        };
+        const targetOptions: SecretTargetOptions = {
+          workspaceId: options.workspaceId,
+          itemId: options.itemId,
+        };
 
         try {
           verboseLog('Deleting secret...');
 
-          // ── Validate remote endpoint ──────────────────────────────
-          if (!hasRemoteEndpoint()) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'No remote endpoint configured. Run "rayfin up" first.'
-              );
-            }
-            modeError(mode, '❌ No remote endpoint configured');
-            modeError(
-              mode,
-              "   Run 'rayfin up' first to deploy your item to Fabric."
-            );
-            throw new CliHandledError(
-              new Error('No remote endpoint configured')
-            );
-          }
-
-          const itemEndpoint = getRemoteEndpoint();
-          if (!itemEndpoint) {
-            if (mode === 'json') {
-              emitJsonError(
-                mode,
-                'Could not construct secrets endpoint from deployment registry.'
-              );
-            }
-            modeError(
-              mode,
-              '❌ Could not construct secrets endpoint from deployment registry.'
-            );
-            throw new CliHandledError(
-              new Error(
-                'Could not construct secrets endpoint from deployment registry'
-              )
-            );
-          }
+          // ── Resolve the target item ───────────────────────────────
+          const target = requireSecretTarget(mode, targetOptions);
+          const itemEndpoint = target.itemEndpoint;
 
           verboseLog('Item endpoint:', itemEndpoint);
 
@@ -597,20 +571,24 @@ export const secretCommand = new Command('secret')
           modeLog(mode, `✅ Secret "${name}" deleted successfully`);
 
           // Drop the entry from rayfin.yml and regenerate, so the secret stops
-          // appearing in the type as soon as it stops existing.
-          const metadataResult = removeSecretMetadata(name, process.cwd());
-          if (metadataResult.status === 'removed') {
-            modeLog(
-              mode,
-              `📝 Removed secret metadata for "${name}" from rayfin/rayfin.yml`
-            );
-          }
-          const typesResult = generateSecretsTypes(process.cwd());
-          if (typesResult.status === 'written') {
-            modeLog(
-              mode,
-              `🧬 Updated secret types in rayfin/functions/src/secrets.generated.ts`
-            );
+          // appearing in the type as soon as it stops existing. Deleting from
+          // an explicitly targeted item leaves the project untouched: the
+          // project's own deployment may still hold the secret.
+          if (!target.explicit) {
+            const metadataResult = removeSecretMetadata(name, process.cwd());
+            if (metadataResult.status === 'removed') {
+              modeLog(
+                mode,
+                `📝 Removed secret metadata for "${name}" from rayfin/rayfin.yml`
+              );
+            }
+            const typesResult = generateSecretsTypes(process.cwd());
+            if (typesResult.status === 'written') {
+              modeLog(
+                mode,
+                `🧬 Updated secret types in rayfin/functions/src/secrets.generated.ts`
+              );
+            }
           }
 
           if (mode === 'json') {

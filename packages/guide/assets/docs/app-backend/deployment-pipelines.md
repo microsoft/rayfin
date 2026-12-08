@@ -89,7 +89,7 @@ Any match not passed through `runtimeConfig`/`client.runtimeConfig` should be up
 ## Out of scope today
 
 - **Functions** (`rayfin/functions/`) — not covered by this pattern yet.
-- **Secrets** — a separate concern from config-file promotion.
+- **Secrets** — values are never part of the promoted definition, so a promoted item has its secret names but no values. Set them on each stage after promotion with `npx rayfin secret set <name> --workspace-id <id> --item-id <id>`. See [Targeting an existing item](../cli/secrets.md#targeting-an-existing-item).
 - **Source-code / Git integration** — Deployment Pipelines move built artifacts, not source. [Git integration](https://learn.microsoft.com/en-us/fabric/cicd/git-integration/intro-to-git-integration) is a related but distinct Fabric feature for source-controlling item definitions.
 
 ## Related Fabric platform concepts
