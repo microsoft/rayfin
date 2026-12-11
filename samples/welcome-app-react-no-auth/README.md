@@ -94,7 +94,7 @@ Essential terms and definitions for the Rayfin ecosystem:
 
 ## Feedback
 
-Have an idea, question, or bug report? [Open a new issue](https://github.com/microsoft/project-rayfin/issues/new/choose) and select the template that best fits your scenario.
+Have an idea, question, or bug report? [Open a new issue](https://github.com/microsoft/rayfin/issues/new/choose) and select the template that best fits your scenario.
 
 ## Trademarks
 
