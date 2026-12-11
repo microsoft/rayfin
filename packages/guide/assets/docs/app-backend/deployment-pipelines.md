@@ -6,6 +6,7 @@ sidebar_position: 46
 
 Microsoft Fabric's **Deployment Pipelines** feature promotes an AppBackend between dev/test/prod-style workspace stages without rebuilding it — the same pre-built artifact moves forward as-is.
 This page covers what that means for a Rayfin app and how to check whether yours is ready for it.
+The same runtime config requirement applies when deploying an AppBackend across workspaces through Fabric Git integration or the public Items API (including fabric-cicd).
 
 ## What actually moves
 
@@ -53,6 +54,14 @@ grep -rn "new RayfinClient(\|new RayfinServerClient(" src/
 ```
 
 Any match there should be preceded by a `resolveRayfinConfig()` call, with its result spread into the constructor as shown above — your existing `VITE_RAYFIN_*` reads can stay, just pass them in as `resolveRayfinConfig()`'s defaults instead of using them to construct the client directly.
+
+## Check a packaged frontend before promoting it
+
+Upgrading the Rayfin CLI or rebuilding the frontend does not change how existing application code constructs its client. A generated `rayfin.config.json` only helps if the app loads it at startup.
+
+If the static frontend talks to a Rayfin backend, follow the client construction example above before sharing its build across workspaces. If a promoted app still points at the source backend, check the startup code for direct use of `VITE_RAYFIN_*` first. Static-only apps that do not use a Rayfin backend do not need the runtime config loader.
+
+As an optional local check, extract `static-app.zip` and search its shipped JavaScript for `rayfin.config.json`. A match is a clue, not proof that startup loads the file. If you use a custom URL or loader, verify that code path directly instead.
 
 ## Fabric auth coordinates need `client.runtimeConfig`
 
