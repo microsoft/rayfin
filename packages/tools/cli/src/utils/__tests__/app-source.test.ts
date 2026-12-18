@@ -152,6 +152,8 @@ describe('app source packaging', () => {
     write(root, 'rayfin/rayfin.yml');
     write(root, 'public/rayfin.config.json');
     write(root, 'rayfin/functions/local.settings.json');
+    write(root, '.npmrc');
+    write(root, 'packages/web/.yarnrc.yml');
     write(root, 'package.json');
 
     expect(await collectSourceFiles(root)).toEqual([

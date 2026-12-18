@@ -53,6 +53,9 @@ export const ALWAYS_EXCLUDED_SOURCE_PATTERNS: readonly string[] = [
   'rayfin/.*.tmp',
   'rayfin.config.json',
   'local.settings.json',
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
 ];
 
 interface GitignoreLayer {
