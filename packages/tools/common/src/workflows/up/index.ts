@@ -36,3 +36,7 @@ export {
   ensureAuthSdk,
 } from './steps/ensure-auth-sdk.js';
 export type { EnsureAuthSdkResult } from './steps/ensure-auth-sdk.js';
+export {
+  describeAppSourceUploadWarning,
+  uploadAppSource,
+} from './steps/upload-app-source.js';

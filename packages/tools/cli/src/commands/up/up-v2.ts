@@ -75,6 +75,7 @@ import {
   getAmbientTenantId,
   getAmbientWorkspaceId,
 } from '../../utils/ambient-env.js';
+import { isSourceUploadDisabledByEnv } from '../../utils/app-source.js';
 import { loadRayfinConfig } from '../../utils/config-utils.js';
 import { createCliFeatureFlags } from '../../utils/feature-flags.js';
 import { collectLegacyMigrationWarnings } from '../../utils/migration-utils.js';
@@ -125,6 +126,8 @@ export interface UpCommandOptions {
   yes?: boolean;
   encryptionFallbackEnabled?: boolean;
   excludeServices?: string;
+  /** `false` when `--no-source` was passed. */
+  source?: boolean;
 }
 
 const ALLOWED_EXCLUDE_SERVICES = ['staticHosting', 'functions'] as const;
@@ -850,6 +853,7 @@ async function buildRequest(
     tenantId: session.tenantId,
     portalBaseUrl,
     retainedHostingUrl: targeting.existingDeployment?.hostingUrl,
+    uploadSource: options.source !== false && !isSourceUploadDisabledByEnv(),
   };
 
   return {

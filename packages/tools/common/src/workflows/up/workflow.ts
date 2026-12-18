@@ -21,6 +21,7 @@ import {
 } from '../../config/index.js';
 import { resolveFabricPortalUrl } from '../../fabric.js';
 import type { ConnectorConfigApplyResult } from '../../services/connectors/index.js';
+import type { AppSourceUploadOutcome } from '../../services/static-hosting/index.js';
 import { type Workflow, cancelled, failed, ok } from '../types.js';
 
 import { applyConnectorConfigs } from './steps/apply-connector-configs.js';
@@ -51,6 +52,10 @@ import { persistHostingUrl } from './steps/persist-hosting-url.js';
 import { refreshFrameworkEnv } from './steps/refresh-framework-env.js';
 import { resolveOrCreateItem } from './steps/resolve-or-create-item.js';
 import { resolveWorkspace } from './steps/resolve-workspace.js';
+import {
+  describeAppSourceUploadWarning,
+  uploadAppSource,
+} from './steps/upload-app-source.js';
 import { validateRequest } from './steps/validate-request.js';
 import type { UpDeps, UpNotice, UpRequest, UpResult } from './types.js';
 
@@ -432,6 +437,9 @@ export const runUpWorkflow: Workflow<
 
     let hostingUrl = retainedHostingUrl;
     let deployedHostingUrl: string | undefined;
+    let staticDeployed = false;
+    let staticDeploymentId: string | undefined;
+    let sourceUpload: AppSourceUploadOutcome | undefined;
     let configUpdated = false;
     const staticConfig = req.config.services.staticHosting;
     if (staticConfig?.enabled && !req.excludeStaticHosting) {
@@ -469,6 +477,8 @@ export const runUpWorkflow: Workflow<
           deployedHostingUrl = staticResult.hostingUrl;
           hostingUrl = staticResult.hostingUrl;
         }
+        staticDeployed = true;
+        staticDeploymentId = staticResult.deploymentId;
       } finally {
         // Only remove the file this run actually wrote — a pre-existing file
         // was left untouched above and is not ours to delete.
@@ -476,6 +486,32 @@ export const runUpWorkflow: Workflow<
           await deps.runtimeConfig.remove(emittedConfig.path);
         }
       }
+    }
+    // Packaged after the runtime config file above is removed, so the
+    // generated file never reaches the stored source.
+    if (staticDeployed && req.uploadSource) {
+      if (isCancelled()) return cancelWithFacts();
+      progress.report({ phase: 'source', message: 'Storing app source' });
+      sourceUpload = await uploadAppSource(
+        {
+          target,
+          projectRoot: req.projectRoot,
+          deploymentId: staticDeploymentId,
+        },
+        { staticHosting: deps.staticHosting }
+      );
+      diagnostics.debug({
+        area: 'up.source',
+        message: 'App source upload finished',
+        data: {
+          status: sourceUpload.status,
+          ...(sourceUpload.status === 'skipped'
+            ? { reason: sourceUpload.reason }
+            : {}),
+        },
+      });
+      const sourceWarning = describeAppSourceUploadWarning(sourceUpload);
+      if (sourceWarning) warnings.push(sourceWarning);
     }
     if (req.config.services.functions?.enabled && !req.excludeFunctions) {
       if (isCancelled()) return cancelWithFacts();
@@ -541,6 +577,7 @@ export const runUpWorkflow: Workflow<
         configUpdated,
         excludedServices,
         generate: connectorResults,
+        ...(sourceUpload ? { sourceUpload } : {}),
       },
       uniqueWarnings()
     );

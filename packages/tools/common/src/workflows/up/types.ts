@@ -35,7 +35,10 @@ import type { FunctionsService } from '../../services/functions/index.js';
 import type { PackageInventoryService } from '../../services/package-inventory/index.js';
 import type { DeploymentTelemetryCollector } from '../../services/project-telemetry/index.js';
 import type { RuntimeConfigService } from '../../services/runtime-config/index.js';
-import type { StaticHostingService } from '../../services/static-hosting/index.js';
+import type {
+  AppSourceUploadOutcome,
+  StaticHostingService,
+} from '../../services/static-hosting/index.js';
 import type { StorageService } from '../../services/storage/index.js';
 import type {
   FabricCapacitySource,
@@ -114,6 +117,12 @@ export interface UpRequest {
    * a previously-recorded URL).
    */
   retainedHostingUrl?: string;
+  /**
+   * Store the project source with the item after a successful static deploy,
+   * so collaborators with Write access can pull it. Best-effort; off unless
+   * the host opts in.
+   */
+  uploadSource?: boolean;
 }
 
 /** Structured outcome of a successful `up` run. */
@@ -163,6 +172,11 @@ export interface UpResult {
    * project declares none.
    */
   generate: ConnectorConfigApplyResult[];
+  /**
+   * Outcome of storing the project source with this deployment. Absent when
+   * no static deploy ran this invocation or the host did not request it.
+   */
+  sourceUpload?: AppSourceUploadOutcome;
 }
 
 /**

@@ -747,6 +747,95 @@ describe('runUpWorkflow', () => {
     expect(deps.staticHosting.persistHostingUrl).not.toHaveBeenCalled();
   });
 
+  describe('app source upload', () => {
+    function depsWithSourceUpload(
+      outcome: unknown = { status: 'uploaded', sizeBytes: 10, fileCount: 2 }
+    ): UpDeps {
+      const deps = fakeDeps();
+      deps.staticHosting.uploadSource = vi.fn().mockResolvedValue(outcome);
+      return deps;
+    }
+
+    it('stores the source after the static deploy', async () => {
+      const deps = depsWithSourceUpload();
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: true }),
+        deps
+      );
+
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok') return;
+      expect(deps.staticHosting.uploadSource).toHaveBeenCalledWith({
+        projectRoot: '/p',
+        itemEndpoint: target.itemEndpoint,
+        authorizationHeader: target.authorizationHeader,
+        itemId: target.itemId,
+        deploymentId: 'd1',
+      });
+      expect(deps.runtimeConfig.remove).toHaveBeenCalledBefore(
+        deps.staticHosting.uploadSource as ReturnType<typeof vi.fn>
+      );
+      expect(result.data.sourceUpload).toEqual({
+        status: 'uploaded',
+        sizeBytes: 10,
+        fileCount: 2,
+      });
+    });
+
+    it('does not store the source when opted out', async () => {
+      const deps = depsWithSourceUpload();
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: false }),
+        deps
+      );
+
+      expect(result.status).toBe('ok');
+      expect(deps.staticHosting.uploadSource).not.toHaveBeenCalled();
+    });
+
+    it('does not store the source when the static deploy is excluded', async () => {
+      const deps = depsWithSourceUpload();
+
+      await runUpWorkflow(
+        baseRequest({ uploadSource: true, excludeStaticHosting: true }),
+        deps
+      );
+
+      expect(deps.staticHosting.uploadSource).not.toHaveBeenCalled();
+    });
+
+    it('turns a failed upload into a warning without failing the deploy', async () => {
+      const deps = depsWithSourceUpload({ status: 'failed', message: 'boom' });
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: true }),
+        deps
+      );
+
+      expect(result.status).toBe('ok');
+      expect((result.warnings ?? []).join('\n')).toMatch(
+        /source could not be stored: boom/
+      );
+    });
+
+    it('stays quiet when the backend has not enabled source storage', async () => {
+      const deps = depsWithSourceUpload({
+        status: 'skipped',
+        reason: 'not-enabled',
+      });
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: true }),
+        deps
+      );
+
+      expect(result.status).toBe('ok');
+      expect((result.warnings ?? []).join('\n')).not.toMatch(/source/i);
+    });
+  });
+
   it('skips the data apply when data is disabled', async () => {
     const deps = fakeDeps();
     const req = baseRequest({

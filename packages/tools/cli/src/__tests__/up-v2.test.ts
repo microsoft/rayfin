@@ -2176,6 +2176,33 @@ describe('runUpV2', () => {
     );
   });
 
+  it.each([
+    [{}, undefined, true],
+    [{ source: false }, undefined, false],
+    [{}, '1', false],
+  ] as const)(
+    'maps source options %j and RAYFIN_SKIP_SOURCE_UPLOAD=%s to uploadSource=%s',
+    async (options, skipEnv, expected) => {
+      vi.stubEnv('RAYFIN_SKIP_SOURCE_UPLOAD', skipEnv);
+      try {
+        await runUpV2(
+          makeOptions({
+            output: 'json',
+            workspaceId: '767f94fa-1106-4377-8fb4-bb931907444a',
+            ...options,
+          })
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      expect(mockRunUpWorkflow).toHaveBeenCalledWith(
+        expect.objectContaining({ uploadSource: expected }),
+        expect.anything()
+      );
+    }
+  );
+
   it('(c) --dry-run resolves the workspace without provisioning or running the workflow', async () => {
     await expect(
       runUpV2(

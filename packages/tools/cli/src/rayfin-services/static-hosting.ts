@@ -10,14 +10,17 @@
 import type { Diagnostics } from '@microsoft/rayfin-tools-common/_internal/adapters';
 import type { StaticHostingConfig } from '@microsoft/rayfin-tools-common/_internal/config';
 import type {
+  AppSourceUploadOutcome,
   PersistAssetAccessResult,
   PersistHostingUrlRequest,
   PersistHostingUrlResult,
   StaticDeployResult,
   StaticFolderValidation,
   StaticHostingService,
+  UploadAppSourceRequest,
 } from '@microsoft/rayfin-tools-common/_internal/services/static-hosting';
 
+import { uploadAppSource } from '../utils/app-source.js';
 import {
   resolveServiceRoot,
   writeRayfinConfigUpdates,
@@ -86,6 +89,12 @@ export function createCliStaticHostingService(
         extraHeaders,
         options.diagnostics
       );
+    },
+
+    uploadSource(
+      request: UploadAppSourceRequest
+    ): Promise<AppSourceUploadOutcome> {
+      return uploadAppSource(request, { diagnostics: options.diagnostics });
     },
 
     persistHostingUrl(

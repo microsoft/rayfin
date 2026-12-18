@@ -75,6 +75,52 @@ export type PersistAssetAccessResult =
   | { status: 'persisted' }
   | { status: 'failed'; error: string };
 
+/** Inputs for {@link StaticHostingService.uploadSource}. */
+export interface UploadAppSourceRequest {
+  /** Absolute path to the Rayfin project root whose source is packaged. */
+  projectRoot: string;
+  /** Workload item endpoint (the `__private/...` routes hang off it). */
+  itemEndpoint: string;
+  /** Pre-formatted `Authorization` header value. */
+  authorizationHeader: string;
+  /** Rayfin item id, sent as the workload resource moniker. */
+  itemId: string;
+  /** Static deployment id the source belongs to, when the deploy returned one. */
+  deploymentId?: string;
+}
+
+/**
+ * Outcome of storing the project source alongside a static deploy.
+ *
+ * Source storage is best-effort: an implementation reports failures here
+ * rather than rejecting, so a deploy that already shipped is never failed by
+ * it.
+ */
+export type AppSourceUploadOutcome =
+  | {
+      status: 'uploaded';
+      /** Number of files in the stored archive. */
+      fileCount: number;
+      /** Compressed archive size in bytes. */
+      sizeBytes: number;
+      /** Server-reported SHA-256 of the stored archive, when returned. */
+      sha256?: string;
+    }
+  | {
+      status: 'skipped';
+      /**
+       * `disabled` — opted out by the caller; `not-enabled` — the service
+       * does not accept source for this item; `too-large` — the archive is
+       * over the size limit; `empty` — nothing to package.
+       */
+      reason: 'disabled' | 'not-enabled' | 'too-large' | 'empty';
+      /** Archive size in bytes, when known (set for `too-large`). */
+      sizeBytes?: number;
+      /** Size limit in bytes, set for `too-large`. */
+      limitBytes?: number;
+    }
+  | { status: 'failed'; message: string };
+
 export interface StaticHostingService {
   /**
    * Validate that the configured static folder exists and contains files.
@@ -107,6 +153,19 @@ export interface StaticHostingService {
     authorizationHeader: string,
     extraHeaders?: Record<string, string>
   ): Promise<StaticDeployResult>;
+
+  /**
+   * Package the project source (honoring `.gitignore`, never including
+   * dependencies or local secrets) and store it with the item so a
+   * collaborator with Write access can pull it. Best-effort: resolves a
+   * `failed` or `skipped` outcome instead of rejecting.
+   *
+   * Optional — a host that cannot read the project tree omits it and the
+   * workflow skips source storage.
+   */
+  uploadSource?(
+    request: UploadAppSourceRequest
+  ): Promise<AppSourceUploadOutcome>;
 
   /**
    * Persist a hosting URL after deployment: register the redirect URI, apply

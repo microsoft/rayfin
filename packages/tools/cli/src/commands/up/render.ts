@@ -472,6 +472,7 @@ function renderSuccess(
           ? [{ name: result.name, reason: result.reason }]
           : []
       ),
+      ...(data.sourceUpload ? { sourceUpload: data.sourceUpload } : {}),
       warnings,
     });
     return;
@@ -503,6 +504,12 @@ function renderSuccess(
   }
   if (data.hostingUrl) {
     modeLog(mode, `  - Static Hosting URL: ${data.hostingUrl}`);
+  }
+  if (data.sourceUpload?.status === 'uploaded') {
+    modeLog(
+      mode,
+      `  - App source: stored (${data.sourceUpload.fileCount} files) — collaborators with Write access can run 'rayfin pull'`
+    );
   }
   modeLog(mode, `\n🎉 Project "${projectName}" is now deployed to Fabric!`);
   modeLog(mode, `   • Open in Fabric portal: ${data.portalUrl}`);

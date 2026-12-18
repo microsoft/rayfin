@@ -103,6 +103,7 @@ node_modules/@microsoft/rayfin-guide/assets/docs/known-limitations.md
 - Workflow: `rayfin login` → `rayfin up` → `rayfin up status`. `rayfin up` builds the static app, deploys it, and applies any pending schema migrations.
 - `rayfin up status` checks endpoint health — run after deployment to verify.
 - Deployment metadata is written to `rayfin/.deployments.json` (per-workspace record: `fabricItemId`, `hostingUrl`, `publishableKey`, etc.). The deploy also appends the live hosting URL to `allowedRedirectUris` in `rayfin.yml`.
+- `rayfin up` also stores the project source (honoring `.gitignore`; never `node_modules/`, `.git/` or `.env` files) with the deployment. To continue building an app deployed from another machine, run `rayfin pull --workspace-id <ws> --item-id <item>` in an empty directory; inside a deployed project, `rayfin pull --force` refreshes it from the latest deploy. Pass `--no-source` to `rayfin up` only when the user asks not to store source.
 
 ### Deep Linking
 
@@ -135,6 +136,7 @@ npx rayfin up                                 # Deploy app + apply schema (canon
 npx rayfin up status                          # Check deployment health
 npx rayfin up db apply                        # Schema-only, skip static deploy (advanced)
 npx rayfin up staticapp deploy                # Redeploy static content
+npx rayfin pull --workspace-id <ws> --item-id <item>  # Pull a deployed app's source into an empty dir
 
 # Server-side functions (UDFs)
 npx rayfin functions init                     # Scaffold rayfin/functions/, enable the service, generate types

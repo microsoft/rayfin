@@ -63,7 +63,7 @@ export interface HydrateResult {
  * `interactive: true` from a context where stdio is redirected — the
  * device-code prompt would otherwise hang invisibly.
  */
-async function acquireToken(
+export async function acquireFabricToken(
   _tenantId?: string,
   interactive = false
 ): Promise<string> {
@@ -111,7 +111,7 @@ export async function hydrateDeploymentFromFabric(
 
   let token: string;
   try {
-    token = await acquireToken(tenantId, interactive);
+    token = await acquireFabricToken(tenantId, interactive);
   } catch {
     // Re-throw with a user-actionable message; keeps the failure path
     // explicit for callers that surface it as a warning. The message

@@ -8,8 +8,10 @@ import {
   validateServiceDependencies,
 } from '@microsoft/rayfin-tools-common/_internal/config';
 import { formatFailedConnectorsRetryTip } from '@microsoft/rayfin-tools-common/_internal/services/connectors';
+import type { AppSourceUploadOutcome } from '@microsoft/rayfin-tools-common/_internal/services/static-hosting';
 import { isStorageApplyError } from '@microsoft/rayfin-tools-common/_internal/services/storage';
 import {
+  describeAppSourceUploadWarning,
   refreshFrameworkEnv,
   withAssetAccess,
 } from '@microsoft/rayfin-tools-common/_internal/workflows/up';
@@ -36,6 +38,10 @@ import {
 } from '../../services/fabric/rayfin-item.js';
 import { WorkspaceManager } from '../../services/fabric/workspace.js';
 import { getAmbientWorkspaceId } from '../../utils/ambient-env.js';
+import {
+  isSourceUploadDisabledByEnv,
+  uploadAppSource,
+} from '../../utils/app-source.js';
 import {
   loadRayfinConfig,
   resolveServiceRoot,
@@ -247,6 +253,10 @@ export const up = () => {
     .option(
       '--exclude-services <names>',
       'Comma-separated list of services to skip during deployment (supported: staticHosting, functions). Runtime settings remain unchanged; only the build/package/deploy phase is skipped.'
+    )
+    .option(
+      '--no-source',
+      "Do not store the project source with this deployment (collaborators with Write access use 'rayfin pull' to get it). Also disabled by RAYFIN_SKIP_SOURCE_UPLOAD=1."
     )
     .option(
       '--provider <provider>',
@@ -1592,6 +1602,7 @@ export const up = () => {
         // ── Deploy static content ─────────────────────────────────────
         let staticHostingUrl = retainedStaticHostingUrl;
         let deployedStaticHostingUrl: string | undefined;
+        let sourceUpload: AppSourceUploadOutcome | undefined;
         const staticConfig = rayfinConfig.services.staticHosting;
         if (isStaticHostingDeployExcluded) {
           modeLog(
@@ -1727,6 +1738,35 @@ export const up = () => {
           if (deployResult.deploymentId) {
             modeLog(mode, `  🏷️ Deployment ID: ${deployResult.deploymentId}`);
           }
+
+          if (cmdOptions.source !== false && !isSourceUploadDisabledByEnv()) {
+            const sourceSpinner = showProgress(
+              'Storing app source',
+              '🗂️',
+              mode
+            );
+            sourceUpload = await uploadAppSource({
+              projectRoot,
+              itemEndpoint,
+              authorizationHeader,
+              itemId: rayfinItemId,
+              deploymentId: deployResult.deploymentId,
+            });
+            const sourceWarning = describeAppSourceUploadWarning(sourceUpload);
+            if (sourceUpload.status === 'uploaded') {
+              sourceSpinner.succeed(
+                `App source stored (${sourceUpload.fileCount} files, ${formatBytes(sourceUpload.sizeBytes)})`
+              );
+            } else if (sourceWarning) {
+              sourceSpinner.stop();
+              modeWarn(mode, `⚠️  ${sourceWarning}`);
+            } else {
+              sourceSpinner.stop();
+              verbose(
+                `[source] Upload skipped: ${sourceUpload.status === 'skipped' ? sourceUpload.reason : ''}`
+              );
+            }
+          }
         }
 
         // ── Deploy functions ──────────────────────────────────────────
@@ -1828,6 +1868,7 @@ export const up = () => {
             excludedServices: [...excludedServices],
             steps: stepResults,
             failedConnectors: failedConnectorNames,
+            ...(sourceUpload ? { sourceUpload } : {}),
           });
         } else {
           modeLog(mode, '\n📝 Deployment details:');

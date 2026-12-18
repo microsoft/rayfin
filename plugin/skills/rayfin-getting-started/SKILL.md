@@ -46,6 +46,10 @@ project and continue in place. Never stand up a nested or sibling project.
 
 - **Already in one →** load `.agents/skills/rayfin/SKILL.md` and use `rayfin docs` (or the
   `rayfin` MCP, if already installed). Stop using this skill.
+- **Continuing an app someone already deployed →** in an empty directory run
+  `npx -y @microsoft/rayfin-cli pull --workspace-id <ws> --item-id <item>`. It downloads the
+  source stored with the latest deploy (Write access required) and binds the directory so
+  `rayfin up` redeploys the same app. Then load the in-project skill.
 - **Existing non-Rayfin app here →** add Rayfin in place with `npx rayfin init` (don't
   scaffold a separate project), then load the in-project skill.
 - **Empty directory →** scaffold (below), then load the in-project skill from the project root.
