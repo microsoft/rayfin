@@ -293,7 +293,7 @@ describe('source upload', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('PUTs the zip to __private/source with the moniker header', async () => {
+  it('POSTs the zip to __private/source with the moniker header', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ success: true, sha256: 'abc' }), {
         status: 200,
@@ -312,7 +312,7 @@ describe('source upload', () => {
     expect(url).toBe(
       'https://api.example/workspaces/ws/appBackends/item/__private/source?deploymentId=deploy-20260506.1'
     );
-    expect(init.method).toBe('PUT');
+    expect(init.method).toBe('POST');
     expect(init.headers).toMatchObject({
       Authorization: 'Bearer t',
       'Content-Type': 'application/zip',

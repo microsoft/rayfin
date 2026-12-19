@@ -253,7 +253,7 @@ export async function uploadAppSource(
     const resp = await fabricFetch(
       `${sourceUrl(request.itemEndpoint)}${query}`,
       {
-        method: 'PUT',
+        method: 'POST',
         headers: {
           Authorization: request.authorizationHeader,
           'Content-Type': 'application/zip',
