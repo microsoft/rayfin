@@ -145,6 +145,24 @@ describe('rayfin pull', () => {
     expect(existsSync(join(dir, 'existing.txt'))).toBe(true);
   });
 
+  it('removes the folder it created when the stored archive is refused', async () => {
+    const target = join(dir, 'new-app');
+    const zip = await zipFiles(files({ 'a.txt': 'a', '.git/config': 'x' }));
+    await expect(
+      runPull(
+        target,
+        { ...ids, output: 'plain' },
+        fakeDeps({
+          download: vi
+            .fn()
+            .mockResolvedValue({ zip, sha256: 'abc', deploymentId: 'd' }),
+        })
+      )
+    ).rejects.toBeInstanceOf(CliHandledError);
+    expect(errors.join('\n')).toMatch(/protected path/);
+    expect(existsSync(target)).toBe(false);
+  });
+
   it('requires --workspace-id and --item-id together', async () => {
     await expect(
       runPull(dir, { workspaceId: 'ws-1', output: 'plain' }, fakeDeps())

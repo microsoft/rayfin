@@ -9,7 +9,7 @@
  *   sync, otherwise three-way merge the stored source into it.
  */
 import { existsSync } from 'fs';
-import { mkdir } from 'fs/promises';
+import { mkdir, rm } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 
 import { Command } from 'commander';
@@ -665,12 +665,15 @@ async function pullFromOneLake(
     }
     let files: string[];
     let dropped: string[] = [];
+    let created: string | undefined;
     try {
-      await mkdir(target.directory, { recursive: true });
+      created = await mkdir(target.directory, { recursive: true });
       files = await extractZipSafely(source.zip, target.directory, {
         onDropped: (paths) => (dropped = paths),
       });
     } catch (error) {
+      // Leave no empty or half-written folder behind if pull created it.
+      if (created) await rm(created, { recursive: true, force: true });
       const hint =
         error instanceof UnsafeArchiveError
           ? 'The stored archive was refused for safety and nothing was written. Redeploy the app to replace it.'
