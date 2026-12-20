@@ -50,6 +50,12 @@ describe('refreshSourceIfBehind', () => {
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it('keeps the sync state folder out of git', () => {
+    expect(
+      readFileSync(join(root, 'rayfin', '.source', '.gitignore'), 'utf8')
+    ).toMatch(/^\*$/m);
+  });
+
   it('does nothing when already at the stored revision', async () => {
     const result = await refreshSourceIfBehind(
       root,

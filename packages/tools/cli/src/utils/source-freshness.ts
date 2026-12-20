@@ -61,8 +61,24 @@ function describeWho(binding: SourceBinding): string {
   return `${by}${at}`;
 }
 
-/** Message for a project that is behind the stored source. */
-export function describeBehind(binding: SourceBinding): string {
+/**
+ * Message for a project that is behind the stored source. `neverSynced` is
+ * set when this copy has no record of any stored revision (e.g. it was
+ * started from a template next to an app that already has code), where a
+ * merge would mark every differing file as a conflict.
+ */
+export function describeBehind(
+  binding: SourceBinding,
+  neverSynced?: { workspaceId: string; itemId: string }
+): string {
+  if (neverSynced) {
+    const who = describeWho(binding);
+    return (
+      `This app already has code stored (revision ${binding.revision}${who ? `, updated${who}` : ''}), and this folder has never been synced with it.\n` +
+      `   To keep building on it, pull it into a new folder: 'rayfin pull <new-folder> --workspace-id ${neverSynced.workspaceId} --item-id ${neverSynced.itemId}'.\n` +
+      "   Or run 'rayfin pull' here to merge it (every file that differs is marked as a conflict), or pass --force to replace the stored code with this folder."
+    );
+  }
   return (
     `This app's stored source (revision ${binding.revision}) was updated${describeWho(binding)} and is newer than your copy.\n` +
     "   Run 'rayfin pull' to merge it, then 'rayfin up' again (or pass --force to overwrite it)."

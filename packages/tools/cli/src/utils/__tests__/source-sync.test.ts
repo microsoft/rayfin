@@ -192,6 +192,20 @@ describe('preflightSource (OneLake)', () => {
     }
   });
 
+  it('points a never-synced copy at a fresh pull of the stored code', async () => {
+    const result = await preflightSource(
+      request(onelakeConfig),
+      deps(onelakeBinding(6), { readState: vi.fn(async () => undefined) })
+    );
+    expect(result).toMatchObject({ status: 'blocked', code: 'source-behind' });
+    if (result.status === 'blocked') {
+      expect(result.message).toMatch(/never been synced/);
+      expect(result.message).toContain(
+        'rayfin pull <new-folder> --workspace-id ws --item-id item'
+      );
+    }
+  });
+
   it('ignores sync state recorded for another item', async () => {
     const result = await preflightSource(
       request(onelakeConfig),

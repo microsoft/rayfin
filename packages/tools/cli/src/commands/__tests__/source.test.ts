@@ -160,7 +160,12 @@ describe('rayfin source', () => {
       expect(order('git init --quiet --initial-branch main')).toBeGreaterThan(
         -1
       );
-      expect(order('git add')).toBeGreaterThan(order('git init'));
+      expect(
+        order('git rm -r --cached --quiet --ignore-unmatch -- rayfin/.source')
+      ).toBeGreaterThan(order('git init'));
+      expect(order('git add')).toBeGreaterThan(
+        order('git rm -r --cached --quiet --ignore-unmatch -- rayfin/.source')
+      );
       expect(
         order('git commit --quiet -m Import app from Fabric')
       ).toBeGreaterThan(order('git add'));
@@ -258,13 +263,14 @@ describe('rayfin source', () => {
       ['git rev-list --count', ok('0')],
     ];
 
-    it('switches to OneLake, removes the config block and stores the code', async () => {
+    it('switches to OneLake, declares it in the config and stores the code', async () => {
       const git = fakeGit(cleanCheckout);
       await runSourceDisconnect({ yes: true }, deps(github, git.run), root);
       const ours = events.filter((e) => !e.startsWith('git'));
       expect(ours).toEqual([
         'put onelake if-match 5',
         'config remove source',
+        'config write {"source":{"provider":"onelake"}}',
         'store if-match "6"',
       ]);
       expect(await readSourceState(root)).toMatchObject({

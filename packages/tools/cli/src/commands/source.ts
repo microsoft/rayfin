@@ -557,6 +557,8 @@ export async function runSourceConnectGitHub(
     if (await ensureGitignore(ctx.projectRoot)) {
       steps.push('Updated .gitignore');
     }
+    // Sync state committed before it was ignored would otherwise stay tracked.
+    await git.untrack('rayfin/.source');
     await git.addAll();
     const appName = ctx.config?.id ?? 'app';
     if (await git.commit(`Import ${appName} from Fabric`)) {
@@ -790,9 +792,13 @@ export async function runSourceDisconnect(
   const removed = deps.writeConfig({}, ctx.projectRoot, {
     removePaths: [['source']],
   });
-  if (removed.status === 'failed') {
+  const restored =
+    removed.status === 'updated'
+      ? deps.writeConfig({ source: { provider: 'onelake' } }, ctx.projectRoot)
+      : removed;
+  if (restored.status === 'failed') {
     warnings.push(
-      `Could not remove the source block from rayfin.yml (${removed.error}); remove it yourself before the next 'rayfin up'.`
+      `Could not update the source block in rayfin.yml (${restored.error}); set it to 'source: { provider: onelake }' yourself before the next 'rayfin up'.`
     );
   }
 

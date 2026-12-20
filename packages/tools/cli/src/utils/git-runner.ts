@@ -161,6 +161,19 @@ export class GitClient {
     await this.gitOk('add', '--all', '--', '.');
   }
 
+  /** Stop tracking path (relative to cwd) without deleting it. */
+  async untrack(path: string): Promise<void> {
+    await this.gitOk(
+      'rm',
+      '-r',
+      '--cached',
+      '--quiet',
+      '--ignore-unmatch',
+      '--',
+      path
+    );
+  }
+
   /** Commit staged changes; returns `false` when there was nothing to commit. */
   async commit(message: string): Promise<boolean> {
     const staged = await this.git('diff', '--cached', '--quiet');

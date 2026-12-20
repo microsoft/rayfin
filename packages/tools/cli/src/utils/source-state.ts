@@ -30,6 +30,18 @@ export function sourceStateDir(projectRoot: string): string {
   return resolve(projectRoot, SOURCE_STATE_DIR);
 }
 
+/**
+ * Create the state folder with a .gitignore of *, so git never tracks
+ * sync state, even in a repository the user creates later.
+ */
+async function ensureStateDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const ignore = join(dir, '.gitignore');
+  if (!existsSync(ignore)) {
+    await writeFile(ignore, '# Rayfin sync state; never commit.\n*\n');
+  }
+}
+
 function statePath(projectRoot: string): string {
   return join(sourceStateDir(projectRoot), 'state.json');
 }
@@ -44,8 +56,7 @@ export async function readSourceState(
 ): Promise<SourceState | undefined> {
   try {
     const raw = JSON.parse(await readFile(statePath(projectRoot), 'utf8')) as
-      | Partial<SourceState>
-      | undefined;
+      Partial<SourceState> | undefined;
     if (
       !raw ||
       typeof raw.itemId !== 'string' ||
@@ -78,8 +89,7 @@ export async function writeSourceState(
   state: Omit<SourceState, 'syncedAt'> & { syncedAt?: string },
   baseZip?: Buffer | null
 ): Promise<void> {
-  const dir = sourceStateDir(projectRoot);
-  await mkdir(dir, { recursive: true });
+  await ensureStateDir(sourceStateDir(projectRoot));
   const record: SourceState = {
     ...state,
     syncedAt: state.syncedAt ?? new Date().toISOString(),
@@ -185,6 +195,7 @@ export async function writeSourceBackup(
   files?: ReadonlyMap<string, Buffer>,
   now: Date = new Date()
 ): Promise<string> {
+  await ensureStateDir(sourceStateDir(projectRoot));
   const dir = join(sourceStateDir(projectRoot), 'backups');
   await mkdir(dir, { recursive: true });
   const name = `${now.toISOString().replace(/[:.]/g, '-')}.zip`;

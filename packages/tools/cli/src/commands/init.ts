@@ -49,6 +49,11 @@ import {
 } from '../types/config.js';
 import { preSeedDeploymentEnvFile } from '../utils/env-fabric-utils.js';
 import { upsertEnvVariables } from '../utils/env-file-utils.js';
+import {
+  defaultExistingAppSourceDeps,
+  findExistingAppSource,
+  type ExistingAppLookup,
+} from '../utils/existing-app-source.js';
 import { createCliFeatureFlags } from '../utils/feature-flags.js';
 import { mergeGitignore } from '../utils/gitignore-merge.js';
 import { hydrateDeploymentFromFabric } from '../utils/hydrate-deployment.js';
@@ -119,6 +124,7 @@ import {
   selectTemplateSource,
   validateInitFlags,
 } from './init-helpers.js';
+import { runPull } from './pull.js';
 export { isLocalPath } from './init-helpers.js';
 
 // Re-export so existing consumers (e.g. functions-init) can import from either location.
@@ -565,10 +571,22 @@ export function createRayfinYml(
     },
   };
 
-  return stringify(config, {
-    lineWidth: 0,
-    doubleQuotedAsJSON: false,
-  });
+  // Declared explicitly (it is also the default) so the choice is visible
+  // where people and agents look for it, next to the comment explaining how
+  // to switch to GitHub.
+  const source =
+    "\n# Where this app's code is stored. 'onelake' keeps a copy with the deployed\n" +
+    "# app, so anyone with Write access can 'rayfin pull' it and keep building.\n" +
+    "# Run 'rayfin source connect github --repo <owner/name>' to use GitHub instead.\n" +
+    'source:\n' +
+    '  provider: onelake\n';
+
+  return (
+    stringify(config, {
+      lineWidth: 0,
+      doubleQuotedAsJSON: false,
+    }) + source
+  );
 }
 
 function parseCommaSeparated(
@@ -1204,6 +1222,126 @@ export const init = (
             emitJson(output);
             process.exit(0);
             return;
+          }
+
+          // ── Existing app with stored code: pull it instead of a template ──
+          // A collaborator following the portal's "continue in your editor"
+          // command (or `rayfin init --workspace-id --item-id`) targets an
+          // app that may already have code. Scaffolding a template there
+          // would leave them on unrelated code that `rayfin up` then refuses
+          // to deploy, so hand off to `rayfin pull` instead.
+          if (!fromTemplate) {
+            const handedOff = await tryPullExistingApp();
+            if (handedOff) return;
+          }
+
+          async function tryPullExistingApp(): Promise<boolean> {
+            const workspaceName =
+              !_options.workspaceId && _options.workspace
+                ? _options.workspace
+                : undefined;
+            let projectNameForLookup: string | undefined;
+            if (!_options.itemId && options.createProjectSemantics) {
+              try {
+                projectNameForLookup = await resolveProjectName({
+                  explicitProjectName: providedProjectName,
+                  directory: resolve(process.cwd(), directory),
+                  inPlace: isInPlaceDirectory(directory),
+                  nonInteractive: true,
+                });
+              } catch {
+                projectNameForLookup = undefined;
+              }
+            }
+            const lookup: ExistingAppLookup = {
+              ...(_options.workspaceId
+                ? { workspaceId: _options.workspaceId }
+                : {}),
+              ...(workspaceName ? { workspaceName } : {}),
+              ...(_options.itemId ? { itemId: _options.itemId } : {}),
+              ...(projectNameForLookup
+                ? { projectName: projectNameForLookup }
+                : {}),
+            };
+            if (!lookup.itemId && !lookup.projectName) return false;
+
+            // Silent only: creating a project must not require a sign-in, so
+            // without a cached session init scaffolds and explains how to get
+            // the app's code instead of prompting.
+            const found = await findExistingAppSource(
+              lookup,
+              false,
+              defaultExistingAppSourceDeps
+            );
+            if (found.kind === 'none') return false;
+            if (found.kind === 'unknown') {
+              modeWarn(
+                mode,
+                `⚠️  Could not check whether this app already has code: ${found.reason}. Starting from a template instead.`
+              );
+              modeWarn(
+                mode,
+                found.workspaceId && found.itemId
+                  ? `   If it does, get it with 'rayfin pull <new-folder> --workspace-id ${found.workspaceId} --item-id ${found.itemId}' (run 'rayfin login' first if needed).`
+                  : "   If it does, run 'rayfin login', then run this command again in a new folder to get it."
+              );
+              return false;
+            }
+
+            const where =
+              found.binding.provider === 'github' && found.binding.github
+                ? `github.com/${found.binding.github.owner}/${found.binding.github.repo}`
+                : 'Fabric';
+            modeLog(
+              mode,
+              `📥 This app already has code (stored in ${where}). Pulling it instead of starting from a template.`
+            );
+            if (_options.template || _options.templateName) {
+              modeWarn(
+                mode,
+                `⚠️  Ignoring --template: you are continuing an existing app. To start over from a template, run init in a new folder without a workspace, then deploy with 'rayfin up --force'.`
+              );
+            }
+
+            let projectName = projectNameForLookup;
+            if (!projectName) {
+              try {
+                projectName = await resolveProjectName({
+                  explicitProjectName: providedProjectName,
+                  directory: resolve(process.cwd(), directory),
+                  inPlace: isInPlaceDirectory(directory),
+                  nonInteractive: true,
+                });
+              } catch {
+                projectName = undefined;
+              }
+            }
+            const targetPath =
+              useProjectNameAsDirectory && projectName
+                ? resolveScaffoldTarget({
+                    directory,
+                    projectName,
+                    inputInPlace: isInPlaceDirectory(directory),
+                    useProjectNameAsDirectory,
+                  }).targetPath
+                : resolve(process.cwd(), directory);
+
+            await runPull(targetPath, {
+              workspaceId: found.workspaceId,
+              itemId: found.itemId,
+              skipInstall: _options.skipInstall,
+              yes: !interactive,
+              output: mode,
+            });
+
+            const overrides = buildFabricEnvOverrides();
+            if (
+              overrides.length > 0 &&
+              existsSync(join(targetPath, 'rayfin', 'rayfin.yml'))
+            ) {
+              await upsertEnvVariables(join(targetPath, 'rayfin'), overrides);
+            }
+            return true;
           }
 
           // Validate `--services` before any template dispatch. The bundled

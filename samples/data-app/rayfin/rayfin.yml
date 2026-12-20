@@ -18,3 +18,9 @@ services:
     assetAccess: protected
   functions:
     enabled: false
+
+# Where this app's code is stored. 'onelake' keeps a copy with the deployed
+# app, so anyone with Write access can 'rayfin pull' it and keep building.
+# Run 'rayfin source connect github --repo <owner/name>' to use GitHub instead.
+source:
+  provider: onelake

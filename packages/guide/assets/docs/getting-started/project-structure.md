@@ -270,8 +270,15 @@ Configure an email provider for magic links, password resets, and email verifica
 #### `source`
 
 Where the app's code lives.
-Omit the block to keep source in OneLake: `rayfin up` stores a snapshot with each deploy.
-`npx rayfin source connect github` writes this block for you.
+New projects declare `provider: onelake`, the default: `rayfin up` stores a snapshot with each deploy so anyone with Write access can `npx rayfin pull` it.
+Omitting the block means the same thing.
+`npx rayfin source connect github` writes the GitHub form for you, and `npx rayfin source disconnect` sets it back to `onelake`.
+Snapshots are not versioned: each deploy replaces the previous one. Use GitHub when you need history, branches, or reviews.
+
+```yaml
+source:
+  provider: onelake
+```
 
 ```yaml
 source:

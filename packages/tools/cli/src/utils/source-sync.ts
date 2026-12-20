@@ -159,7 +159,15 @@ export async function preflightSource(
       ? binding.revision
       : undefined;
   if (base === undefined) {
-    return blocked('source-behind', describeBehind(binding));
+    return blocked(
+      'source-behind',
+      describeBehind(
+        binding,
+        state
+          ? undefined
+          : { workspaceId: request.workspaceId, itemId: request.itemId }
+      )
+    );
   }
   return {
     status: 'proceed',
