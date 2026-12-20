@@ -1797,6 +1797,30 @@ export const up = () => {
             modeLog(mode, `  🏷️ Deployment ID: ${deployResult.deploymentId}`);
           }
 
+          // ── Persist hosting URL, update redirect URIs, and deployment registry ──
+          // Before storing source, so the stored rayfin.yml already includes
+          // the hosting URL and the local copy stays in sync with it.
+          if (deployedStaticHostingUrl) {
+            await persistHostingUrl({
+              hostingUrl: deployedStaticHostingUrl,
+              services: rayfinConfig.services,
+              projectRoot,
+              workspaceName: workspaceDisplayName,
+              postSettings: async (updatedServices) => {
+                await postRuntimeSettings(
+                  itemEndpoint,
+                  updatedServices,
+                  authorizationHeader,
+                  verbose,
+                  'runtime-settings-patch',
+                  { [MONIKER_HEADER]: rayfinItemId },
+                  rayfinConfig.connectors,
+                  resolveDeployPackageVersions(projectRoot, updatedServices)
+                );
+              },
+            });
+          }
+
           if (sourcePlan) {
             const sourceSpinner = showProgress(
               sourcePlan.provider === 'github'
@@ -1894,28 +1918,6 @@ export const up = () => {
               throw deployError;
             }
           }
-        }
-
-        // ── Persist hosting URL, update redirect URIs, and deployment registry ──
-        if (deployedStaticHostingUrl) {
-          await persistHostingUrl({
-            hostingUrl: deployedStaticHostingUrl,
-            services: rayfinConfig.services,
-            projectRoot,
-            workspaceName: workspaceDisplayName,
-            postSettings: async (updatedServices) => {
-              await postRuntimeSettings(
-                itemEndpoint,
-                updatedServices,
-                authorizationHeader,
-                verbose,
-                'runtime-settings-patch',
-                { [MONIKER_HEADER]: rayfinItemId },
-                rayfinConfig.connectors,
-                resolveDeployPackageVersions(projectRoot, updatedServices)
-              );
-            },
-          });
         }
 
         // ── Success output ────────────────────────────────────────────
