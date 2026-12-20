@@ -198,7 +198,8 @@ export interface SourceBindingUpdate {
 
 /**
  * Change where the item's source lives. `expectedRevision` is sent as
- * `If-Match`.
+ * `If-Match`. Uses POST because the `appbackends` `__private` passthrough
+ * only forwards GET/POST (a PUT gets a gateway 404).
  *
  * @throws {@link SourceRevisionConflictError} on a revision mismatch.
  */
@@ -215,7 +216,7 @@ export async function putSourceBinding(
       String(expectedRevision)
     ),
     {
-      method: 'PUT',
+      method: 'POST',
       headers: headers(endpoint, {
         'Content-Type': 'application/json',
         'If-Match': `"${expectedRevision}"`,

@@ -102,6 +102,7 @@ describe('putSourceBinding', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       'https://api/item/__private/source/binding?ifMatch=5'
     );
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
     expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
       'If-Match': '"5"',
     });
