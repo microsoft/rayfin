@@ -10,10 +10,7 @@
 import { diff3Merge } from 'node-diff3';
 
 export type MergeConflictKind =
-  | 'text'
-  | 'binary'
-  | 'deleted-locally'
-  | 'deleted-remotely';
+  'text' | 'binary' | 'deleted-locally' | 'deleted-remotely';
 
 export interface MergeConflict {
   path: string;
@@ -94,6 +91,24 @@ export function mergeText(
     }
   }
   return { text: out.join(''), conflict };
+}
+
+/**
+ * Paths of text files that still hold the conflict markers written by
+ * {@link mergeText}.
+ */
+export function findConflictMarkers(
+  files: ReadonlyMap<string, Buffer>
+): string[] {
+  const found: string[] = [];
+  for (const [path, content] of files) {
+    if (isBinary(content)) continue;
+    const lines = content.toString('utf8').split(/\r?\n/);
+    if (lines.includes(LOCAL_MARKER) && lines.includes(REMOTE_MARKER)) {
+      found.push(path);
+    }
+  }
+  return found.sort();
 }
 
 /**

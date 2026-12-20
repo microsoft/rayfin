@@ -5,7 +5,12 @@ import {
   describeProviderMismatch,
   hasNoStoredSource,
 } from '../source-freshness.js';
-import { isBinary, mergeSourceTrees, mergeText } from '../source-merge.js';
+import {
+  findConflictMarkers,
+  isBinary,
+  mergeSourceTrees,
+  mergeText,
+} from '../source-merge.js';
 
 const buf = (text: string): Buffer => Buffer.from(text);
 const tree = (entries: Record<string, string | Buffer>) =>
@@ -209,5 +214,21 @@ describe('mergeSourceTrees', () => {
   it('detects binary content by NUL bytes', () => {
     expect(isBinary(Buffer.from('text'))).toBe(false);
     expect(isBinary(Buffer.from([65, 0, 66]))).toBe(true);
+  });
+});
+
+describe('findConflictMarkers', () => {
+  it('lists text files that still hold both pull markers', () => {
+    const merged = mergeText('a\nmine\n', 'a\nb\n', 'a\ntheirs\n').text;
+    expect(
+      findConflictMarkers(
+        tree({
+          'b.md': merged.replace(/\n/g, '\r\n'),
+          'a.md': merged,
+          'ok.md': '<<<<<<< local only\n',
+          'bin.dat': Buffer.from([0, 1, 2]),
+        })
+      )
+    ).toEqual(['a.md', 'b.md']);
   });
 });

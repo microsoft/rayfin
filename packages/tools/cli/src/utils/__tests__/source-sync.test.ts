@@ -71,6 +71,7 @@ function deps(
     })),
     writeState: vi.fn(async () => undefined),
     git: (cwd) => new GitClient(cwd, run),
+    findConflicts: vi.fn(async () => []),
     ...overrides,
   };
 }
@@ -115,6 +116,25 @@ const githubBinding = (
 });
 
 describe('preflightSource (OneLake)', () => {
+  it('blocks while files still hold pull conflict markers, unless forced', async () => {
+    const findConflicts = vi.fn(async () => ['README.md']);
+    const result = await preflightSource(
+      request(onelakeConfig),
+      deps(onelakeBinding(5), { findConflicts })
+    );
+    expect(result).toMatchObject({
+      status: 'blocked',
+      code: 'source-conflicts',
+    });
+    expect((result as { message: string }).message).toContain('README.md');
+
+    const forced = await preflightSource(
+      request(onelakeConfig, true),
+      deps(onelakeBinding(5), { findConflicts })
+    );
+    expect(forced).toMatchObject({ status: 'proceed' });
+  });
+
   it('proceeds with If-Match and the base header when at the stored revision', async () => {
     const result = await preflightSource(
       request(onelakeConfig),

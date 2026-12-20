@@ -72,8 +72,7 @@ export interface PersistHostingUrlResult {
 
 /** Outcome of writing `services.staticHosting.anonymousAccess` to `rayfin.yml`. */
 export type PersistAssetAccessResult =
-  | { status: 'persisted' }
-  | { status: 'failed'; error: string };
+  { status: 'persisted' } | { status: 'failed'; error: string };
 
 /** Inputs for {@link StaticHostingService.uploadSource}. */
 export interface UploadAppSourceRequest {
@@ -157,12 +156,14 @@ export type SourcePreflightResult =
        * `source-behind` — newer source is stored; `source-provider-mismatch`
        * — `rayfin.yml` and the server disagree on where the code lives;
        * `source-not-clean` — GitHub mode with `requireClean` and local
-       * changes; `source-check-failed` — the check itself failed.
+       * changes; `source-conflicts` — files still hold `rayfin pull`
+       * conflict markers; `source-check-failed` — the check itself failed.
        */
       code:
         | 'source-behind'
         | 'source-provider-mismatch'
         | 'source-not-clean'
+        | 'source-conflicts'
         | 'source-check-failed';
       message: string;
     };

@@ -33,7 +33,9 @@ import {
   hasNoStoredSource,
   stateForItem,
 } from './source-freshness.js';
+import { findConflictMarkers } from './source-merge.js';
 import {
+  readLocalFiles,
   readSourceState,
   writeSourceState,
   type SourceState,
@@ -53,6 +55,8 @@ export interface SourceSyncDeps {
   readState: (projectRoot: string) => Promise<SourceState | undefined>;
   writeState: typeof writeSourceState;
   git: (cwd: string) => GitClient;
+  /** Source files that still hold unresolved `rayfin pull` conflict markers. */
+  findConflicts: (projectRoot: string) => Promise<string[]>;
 }
 
 export function createSourceSyncDeps(
@@ -69,6 +73,8 @@ export function createSourceSyncDeps(
     readState: readSourceState,
     writeState: writeSourceState,
     git: (cwd) => new GitClient(cwd, runner),
+    findConflicts: async (projectRoot) =>
+      findConflictMarkers(await readLocalFiles(projectRoot)),
   };
 }
 
@@ -132,6 +138,16 @@ export async function preflightSource(
 
   if (request.force) {
     return { status: 'proceed', plan: { provider: 'onelake', ifMatch: '*' } };
+  }
+
+  const conflicted = await deps.findConflicts(request.projectRoot);
+  if (conflicted.length > 0) {
+    return blocked(
+      'source-conflicts',
+      `These files still have unresolved merge conflicts from 'rayfin pull':\n` +
+        conflicted.map((path) => `   • ${path}`).join('\n') +
+        "\n   Resolve the <<<<<<< / >>>>>>> markers, then run 'rayfin up' again (or pass --force to deploy anyway)."
+    );
   }
 
   const state = stateForItem(
