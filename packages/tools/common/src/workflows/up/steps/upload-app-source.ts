@@ -6,9 +6,12 @@
  * workflow turns it into a warning. A host without the capability yields a
  * `skipped` outcome.
  */
+import type { RayfinConfig } from '../../../config/index.js';
 import type { WorkloadTarget } from '../../../external/fabric/index.js';
 import type {
   AppSourceUploadOutcome,
+  SourcePlan,
+  SourcePreflightResult,
   StaticHostingService,
 } from '../../../services/static-hosting/index.js';
 import type { Step } from '../../types.js';
@@ -21,6 +24,10 @@ export interface UploadAppSourceInput {
   projectRoot: string;
   /** Static deployment id the source belongs to. */
   deploymentId?: string;
+  /** Fabric workspace id. */
+  workspaceId?: string;
+  /** Plan from {@link preflightAppSource}, when the host ran one. */
+  plan?: SourcePlan;
 }
 
 /** Capabilities {@link uploadAppSource} composes. */
@@ -33,7 +40,10 @@ export const uploadAppSource: Step<
   UploadAppSourceInput,
   AppSourceUploadOutcome,
   UploadAppSourceDeps
-> = async ({ target, projectRoot, deploymentId }, { staticHosting }) => {
+> = async (
+  { target, projectRoot, deploymentId, workspaceId, plan },
+  { staticHosting }
+) => {
   if (!staticHosting.uploadSource) {
     return { status: 'skipped', reason: 'disabled' };
   }
@@ -44,11 +54,60 @@ export const uploadAppSource: Step<
       authorizationHeader: target.authorizationHeader,
       itemId: target.itemId,
       deploymentId,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(plan ? { plan } : {}),
     });
   } catch (error) {
     return {
       status: 'failed',
       message: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+/** Inputs for {@link preflightAppSource}. */
+export interface PreflightAppSourceInput {
+  target: WorkloadTarget;
+  projectRoot: string;
+  config: RayfinConfig;
+  workspaceId: string;
+  force: boolean;
+}
+
+/**
+ * Check that the project is not behind the stored source before anything is
+ * built or deployed. A host without the capability proceeds unchecked; a
+ * rejected check blocks the deploy rather than risk overwriting newer code.
+ */
+export const preflightAppSource: Step<
+  PreflightAppSourceInput,
+  SourcePreflightResult,
+  UploadAppSourceDeps
+> = async (
+  { target, projectRoot, config, workspaceId, force },
+  { staticHosting }
+) => {
+  if (!staticHosting.preflightSource) {
+    return { status: 'proceed', plan: { provider: 'unchecked' } };
+  }
+  try {
+    return await staticHosting.preflightSource({
+      projectRoot,
+      config,
+      itemEndpoint: target.itemEndpoint,
+      authorizationHeader: target.authorizationHeader,
+      itemId: target.itemId,
+      workspaceId,
+      force,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      status: 'blocked',
+      code: 'source-check-failed',
+      message:
+        `Could not check whether this app's stored source is newer than yours: ${message}\n` +
+        "   Re-run 'rayfin up', pass --force to deploy anyway, or --no-source to skip source storage.",
     };
   }
 };
@@ -64,6 +123,20 @@ export function describeAppSourceUploadWarning(
     return (
       `Your app deployed, but its source could not be stored: ${outcome.message}\n` +
       "   Collaborators can't 'rayfin pull' this version. Re-run 'rayfin up' to retry."
+    );
+  }
+  if (outcome.status === 'conflict') {
+    const who = outcome.updatedBy ? ` by ${outcome.updatedBy}` : '';
+    const when = outcome.updatedAt ? ` at ${outcome.updatedAt}` : '';
+    return (
+      `Your app deployed, but its source was not stored: newer source was stored${who}${when} while you deployed.\n` +
+      "   Run 'rayfin pull' to merge their changes, then 'rayfin up' again."
+    );
+  }
+  if (outcome.status === 'skipped' && outcome.reason === 'managed-by-github') {
+    return (
+      "App source was not stored: this app's code lives in GitHub.\n" +
+      "   Add a 'source:' block to rayfin.yml (run 'rayfin source status' for the repository)."
     );
   }
   if (outcome.status === 'skipped' && outcome.reason === 'too-large') {

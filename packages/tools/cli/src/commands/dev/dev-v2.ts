@@ -89,6 +89,7 @@ import {
   type DevProviderId,
   createDevDeps,
 } from './dev-deps.js';
+import { checkDevSourceFreshness } from './dev-source.js';
 
 /** Commander option bag for `rayfin dev`, after root-flag merge. */
 export interface DevCommandOptions {
@@ -231,6 +232,12 @@ async function executeDev(
       diagnosticLog
     );
   }
+
+  diagnostics.debug({
+    area: 'dev.preflight',
+    message: 'Checking app source freshness',
+  });
+  await checkDevSourceFreshness(projectRoot, mode);
 
   const request: DevRequest = {
     config,

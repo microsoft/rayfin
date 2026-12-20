@@ -6,9 +6,13 @@ import {
   validateConnectors,
   validateFunctionsConfig,
   validateServiceDependencies,
+  validateSourceConfig,
 } from '@microsoft/rayfin-tools-common/_internal/config';
 import { formatFailedConnectorsRetryTip } from '@microsoft/rayfin-tools-common/_internal/services/connectors';
-import type { AppSourceUploadOutcome } from '@microsoft/rayfin-tools-common/_internal/services/static-hosting';
+import type {
+  AppSourceUploadOutcome,
+  SourcePlan,
+} from '@microsoft/rayfin-tools-common/_internal/services/static-hosting';
 import { isStorageApplyError } from '@microsoft/rayfin-tools-common/_internal/services/storage';
 import {
   describeAppSourceUploadWarning,
@@ -38,10 +42,7 @@ import {
 } from '../../services/fabric/rayfin-item.js';
 import { WorkspaceManager } from '../../services/fabric/workspace.js';
 import { getAmbientWorkspaceId } from '../../utils/ambient-env.js';
-import {
-  isSourceUploadDisabledByEnv,
-  uploadAppSource,
-} from '../../utils/app-source.js';
+import { isSourceUploadDisabledByEnv } from '../../utils/app-source.js';
 import {
   loadRayfinConfig,
   resolveServiceRoot,
@@ -97,6 +98,11 @@ import {
   writeRuntimeConfigFile,
 } from '../../utils/runtime-config-file.js';
 import { postRuntimeSettings } from '../../utils/runtime-settings.js';
+import {
+  createSourceSyncDeps,
+  finalizeSource,
+  preflightSource,
+} from '../../utils/source-sync.js';
 import {
   validateStaticFolder,
   runStaticBuildCommand,
@@ -230,7 +236,7 @@ export const up = () => {
     )
     .option(
       '--force',
-      'Allow destructive data schema changes that may result in data loss',
+      'Allow destructive data schema changes that may result in data loss, and deploy over newer stored app source',
       false
     )
     .option(
@@ -523,6 +529,17 @@ export const up = () => {
           }
           modeError(mode, message);
           throw new CliHandledError(message);
+        }
+
+        const sourceErrors = validateSourceConfig(rayfinConfig.source);
+        if (sourceErrors.length > 0) {
+          const message =
+            'source block in rayfin.yml has validation errors:\n' +
+            sourceErrors
+              .map((error) => `  • ${error.field}: ${error.message}`)
+              .join('\n') +
+            "\n   Fix the source: block, or run 'rayfin source status' to see where this app's code lives.";
+          failUp(mode, message, { code: 'invalid-source-config' });
         }
 
         const projectName = rayfinConfig.id;
@@ -1000,6 +1017,47 @@ export const up = () => {
             `Publishable key fetch failed: ${(error as Error).message}`
           );
           throw error;
+        }
+
+        // ── App source freshness gate ─────────────────────────────────
+        // Runs before any settings, schema or content change so a Builder
+        // behind the stored source is stopped with nothing half-deployed.
+        const sourceSync = createSourceSyncDeps();
+        let sourcePlan: SourcePlan | undefined;
+        let sourceDeployHeaders: Record<string, string> = {};
+        if (
+          rayfinConfig.services.staticHosting?.enabled === true &&
+          !excludedServices.has('staticHosting') &&
+          cmdOptions.source !== false &&
+          !isSourceUploadDisabledByEnv()
+        ) {
+          const sourceSpinner = showProgress('Checking app source', '🗂️', mode);
+          const preflight = await preflightSource(
+            {
+              projectRoot,
+              config: rayfinConfig,
+              itemEndpoint,
+              authorizationHeader,
+              itemId: rayfinItemId,
+              workspaceId,
+              force: cmdOptions.force === true,
+            },
+            sourceSync
+          );
+          if (preflight.status === 'blocked') {
+            sourceSpinner.fail('App source check failed');
+            failUp(mode, preflight.message, { code: preflight.code });
+          }
+          sourceSpinner.succeed(
+            preflight.plan.provider === 'github'
+              ? `Deploying commit ${preflight.plan.commit.slice(0, 12)}`
+              : 'App source is up to date'
+          );
+          for (const warning of preflight.warnings ?? []) {
+            modeWarn(mode, `⚠️  ${warning}`);
+          }
+          sourcePlan = preflight.plan;
+          sourceDeployHeaders = preflight.deployHeaders ?? {};
         }
 
         // ── POST runtime settings ─────────────────────────────────────
@@ -1692,7 +1750,7 @@ export const up = () => {
                   zipBuffer,
                   deployEndpoint,
                   authorizationHeader,
-                  { [MONIKER_HEADER]: rayfinItemId }
+                  { ...sourceDeployHeaders, [MONIKER_HEADER]: rayfinItemId }
                 ),
               {
                 label: 'static-deploy',
@@ -1739,23 +1797,34 @@ export const up = () => {
             modeLog(mode, `  🏷️ Deployment ID: ${deployResult.deploymentId}`);
           }
 
-          if (cmdOptions.source !== false && !isSourceUploadDisabledByEnv()) {
+          if (sourcePlan) {
             const sourceSpinner = showProgress(
-              'Storing app source',
+              sourcePlan.provider === 'github'
+                ? 'Recording deployed commit'
+                : 'Storing app source',
               '🗂️',
               mode
             );
-            sourceUpload = await uploadAppSource({
-              projectRoot,
-              itemEndpoint,
-              authorizationHeader,
-              itemId: rayfinItemId,
-              deploymentId: deployResult.deploymentId,
-            });
+            sourceUpload = await finalizeSource(
+              {
+                projectRoot,
+                itemEndpoint,
+                authorizationHeader,
+                itemId: rayfinItemId,
+                deploymentId: deployResult.deploymentId,
+                workspaceId,
+                plan: sourcePlan,
+              },
+              sourceSync
+            );
             const sourceWarning = describeAppSourceUploadWarning(sourceUpload);
             if (sourceUpload.status === 'uploaded') {
               sourceSpinner.succeed(
                 `App source stored (${sourceUpload.fileCount} files, ${formatBytes(sourceUpload.sizeBytes)})`
+              );
+            } else if (sourceUpload.status === 'recorded') {
+              sourceSpinner.succeed(
+                `Recorded deployed commit ${sourceUpload.commit.slice(0, 12)}${sourceUpload.dirty ? ' (with local changes)' : ''}`
               );
             } else if (sourceWarning) {
               sourceSpinner.stop();

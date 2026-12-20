@@ -10,6 +10,7 @@ import {
   validateStaticFolder,
   validateStaticHostingInputs,
   packageStaticFolder,
+  deployStaticContent,
   MAX_ZIP_SIZE_BYTES,
 } from '../../utils/static-hosting-utils';
 import { resolveServiceRoot, resolveServiceSubpath } from '../config-utils';
@@ -696,5 +697,33 @@ describe('static-hosting-utils', () => {
       const uris = result.auth.allowedRedirectUris ?? [];
       expect(uris).toEqual(['https://example.com']);
     });
+  });
+});
+
+describe('deployStaticContent', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends the base source revision and explains a 412', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('', {
+        status: 412,
+        headers: { 'X-Rayfin-Source-Updated-By': 'ana@contoso.com' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      deployStaticContent(Buffer.from('zip'), 'https://api/x', 'Bearer t', {
+        'X-Rayfin-Base-Source-Revision': '4',
+      })
+    ).rejects.toThrow(
+      /newer source for this app by ana@contoso\.com[\s\S]*rayfin pull/
+    );
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'X-Rayfin-Base-Source-Revision': '4',
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://api/x?baseSourceRevision=4'
+    );
   });
 });

@@ -25,6 +25,8 @@ export interface DeployStaticInput {
   config: StaticHostingConfig;
   /** Absolute path to the Rayfin project root. */
   projectRoot: string;
+  /** Extra request headers for the deploy call (e.g. the base source revision). */
+  extraHeaders?: Record<string, string>;
 }
 
 /** Outcome of {@link deployStatic}. */
@@ -55,7 +57,7 @@ export const deployStatic: Step<
   DeployStaticResult,
   DeployStaticDeps
 > = async (input, { staticHosting }) => {
-  const { target, config, projectRoot } = input;
+  const { target, config, projectRoot, extraHeaders } = input;
 
   if (config.buildCommand) {
     const built = await staticHosting.runBuild(projectRoot, config);
@@ -83,7 +85,7 @@ export const deployStatic: Step<
     pkg,
     `${target.itemEndpoint}/__private/webapp/deploy`,
     target.authorizationHeader,
-    { [MONIKER_HEADER]: target.itemId }
+    { ...extraHeaders, [MONIKER_HEADER]: target.itemId }
   );
 
   if (!result.success) {

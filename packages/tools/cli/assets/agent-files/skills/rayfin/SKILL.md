@@ -103,7 +103,9 @@ node_modules/@microsoft/rayfin-guide/assets/docs/known-limitations.md
 - Workflow: `rayfin login` → `rayfin up` → `rayfin up status`. `rayfin up` builds the static app, deploys it, and applies any pending schema migrations.
 - `rayfin up status` checks endpoint health — run after deployment to verify.
 - Deployment metadata is written to `rayfin/.deployments.json` (per-workspace record: `fabricItemId`, `hostingUrl`, `publishableKey`, etc.). The deploy also appends the live hosting URL to `allowedRedirectUris` in `rayfin.yml`.
-- `rayfin up` also stores the project source (honoring `.gitignore`; never `node_modules/`, `.git/` or `.env` files) with the deployment. To continue building an app deployed from another machine, run `rayfin pull --workspace-id <ws> --item-id <item>` in an empty directory; inside a deployed project, `rayfin pull --force` refreshes it from the latest deploy. Pass `--no-source` to `rayfin up` only when the user asks not to store source.
+- `rayfin up` also stores the project source (honoring `.gitignore`; never `node_modules/`, `.git/` or `.env` files) with the deployment. To continue building an app deployed from another machine, run `rayfin pull --workspace-id <ws> --item-id <item>` in an empty directory; Pass `--no-source` to `rayfin up` only when the user asks not to store source.
+- **Before editing an existing deployed app, run `rayfin source status`, then `rayfin pull` if the copy is behind.** Others may have deployed newer code; `rayfin pull` merges it into the project (overlapping edits get `<<<<<<< local` / `>>>>>>> remote` markers to resolve; binary conflicts are saved as `<file>.remote`). `rayfin up` refuses to deploy over newer stored source; only pass `--force` when the user explicitly wants to overwrite it.
+- When `rayfin source status` reports GitHub, the code lives in that repository: use `git pull` / `git commit` / `git push`, and `rayfin up` records the deployed commit. `rayfin source connect github --repo <owner/name>` and `rayfin source disconnect` move the code; run them only when the user asks.
 
 ### Deep Linking
 
@@ -137,6 +139,8 @@ npx rayfin up status                          # Check deployment health
 npx rayfin up db apply                        # Schema-only, skip static deploy (advanced)
 npx rayfin up staticapp deploy                # Redeploy static content
 npx rayfin pull --workspace-id <ws> --item-id <item>  # Pull a deployed app's source into an empty dir
+npx rayfin source status                      # Where the code lives; is this copy up to date?
+npx rayfin pull                               # Merge newer stored source into this project
 
 # Server-side functions (UDFs)
 npx rayfin functions init                     # Scaffold rayfin/functions/, enable the service, generate types

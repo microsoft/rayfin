@@ -50,6 +50,7 @@ export const ALWAYS_EXCLUDED_SOURCE_PATTERNS: readonly string[] = [
   '*.local',
   'rayfin/.deployments.json',
   'rayfin/.temp/',
+  'rayfin/.source/',
   'rayfin/.*.tmp',
   'rayfin.config.json',
   'local.settings.json',
@@ -204,10 +205,39 @@ export function isSourceUploadDisabledByEnv(
   return value === '1' || value === 'true';
 }
 
+/** Header carrying the source revision a static deploy was built from. */
+export const BASE_SOURCE_REVISION_HEADER = 'X-Rayfin-Base-Source-Revision';
+
 const DEPLOYMENT_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
 function sourceUrl(itemEndpoint: string): string {
   return `${itemEndpoint.replace(/\/+$/, '')}/__private/source`;
+}
+
+/**
+ * Append a query parameter. The Fabric gateway may not forward custom
+ * headers, so preconditions are also sent as query parameters
+ * (`ifMatch`, `baseSourceRevision`); the service prefers the header.
+ */
+export function withQueryParam(
+  url: string,
+  name: string,
+  value: string | undefined
+): string {
+  if (value === undefined || value === '') return url;
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}${name}=${encodeURIComponent(value)}`;
+}
+
+/** The `ifMatch` query form of an `If-Match` value: `"3"` → `3`, `*` → `*`. */
+export function ifMatchQueryValue(
+  ifMatch: string | undefined
+): string | undefined {
+  if (!ifMatch) return undefined;
+  return ifMatch
+    .trim()
+    .replace(/^W\//, '')
+    .replace(/^"(.*)"$/, '$1');
 }
 
 /** Thrown by source transfer when the service reports a known condition. */
@@ -221,26 +251,106 @@ export class AppSourceHttpError extends Error {
   }
 }
 
+/** Revision details reported with a `412 SourceConflict`. */
+export interface SourceConflictDetails {
+  currentRevision?: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+/** GitHub coordinates reported with a `409 SourceManagedByGitHub`. */
+export interface ManagedByGitHubDetails {
+  repo?: string;
+  branch?: string;
+}
+
+function parseRevision(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return undefined;
+}
+
+function parseErrorEnvelope(text: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown };
+    if (parsed && typeof parsed.error === 'object' && parsed.error !== null) {
+      return parsed.error as Record<string, unknown>;
+    }
+  } catch {
+    // Not JSON; headers are the primary source anyway.
+  }
+  return {};
+}
+
+/** Read conflict details from a 412 response, headers first. */
+export function readConflictDetails(
+  headers: Headers,
+  bodyText: string
+): SourceConflictDetails {
+  const envelope = parseErrorEnvelope(bodyText);
+  const str = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.length > 0 ? v : undefined;
+  const currentRevision =
+    parseRevision(headers.get('X-Rayfin-Source-Revision')) ??
+    parseRevision(envelope.currentRevision);
+  const updatedBy =
+    str(headers.get('X-Rayfin-Source-Updated-By')) ?? str(envelope.updatedBy);
+  const updatedAt =
+    str(headers.get('X-Rayfin-Source-Uploaded-At')) ?? str(envelope.updatedAt);
+  return {
+    ...(currentRevision !== undefined ? { currentRevision } : {}),
+    ...(updatedBy ? { updatedBy } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
+function readManagedByGitHub(headers: Headers): ManagedByGitHubDetails {
+  const repo = headers.get('X-Rayfin-Source-Repo') ?? undefined;
+  const branch = headers.get('X-Rayfin-Source-Branch') ?? undefined;
+  return { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
+}
+
+/** Result of {@link storeAppSource}: the outcome plus the archive that was sent. */
+export interface StoreAppSourceResult {
+  outcome: AppSourceUploadOutcome;
+  /** The uploaded archive, set when the outcome is `uploaded`. */
+  zip?: Buffer;
+}
+
 /**
- * Package `projectRoot` and store it with the item. Never rejects: every
- * problem is reported through the returned outcome so a successful deploy is
- * never failed by source storage.
+ * Package `projectRoot` and store it with the item, returning the archive so
+ * the caller can record it as the new merge base. Never rejects.
+ *
+ * `ifMatch` is sent verbatim as `If-Match` (`"<revision>"`, `"0"` or `*`); a
+ * mismatch yields a `conflict` outcome.
  */
-export async function uploadAppSource(
+export async function storeAppSource(
   request: UploadAppSourceRequest,
-  options: { diagnostics?: Diagnostics; maxBytes?: number } = {}
-): Promise<AppSourceUploadOutcome> {
+  options: {
+    diagnostics?: Diagnostics;
+    maxBytes?: number;
+    ifMatch?: string;
+  } = {}
+): Promise<StoreAppSourceResult> {
   try {
     const pkg = await packageAppSource(request.projectRoot, {
       maxBytes: options.maxBytes,
     });
-    if (pkg.status === 'empty') return { status: 'skipped', reason: 'empty' };
+    if (pkg.status === 'empty') {
+      return { outcome: { status: 'skipped', reason: 'empty' } };
+    }
     if (pkg.status === 'too-large') {
       return {
-        status: 'skipped',
-        reason: 'too-large',
-        sizeBytes: pkg.sizeBytes,
-        limitBytes: pkg.limitBytes,
+        outcome: {
+          status: 'skipped',
+          reason: 'too-large',
+          sizeBytes: pkg.sizeBytes,
+          limitBytes: pkg.limitBytes,
+        },
       };
     }
 
@@ -251,7 +361,11 @@ export async function uploadAppSource(
         : '';
     const body = new Uint8Array(pkg.zip);
     const resp = await fabricFetch(
-      `${sourceUrl(request.itemEndpoint)}${query}`,
+      withQueryParam(
+        `${sourceUrl(request.itemEndpoint)}${query}`,
+        'ifMatch',
+        ifMatchQueryValue(options.ifMatch)
+      ),
       {
         method: 'POST',
         headers: {
@@ -259,6 +373,7 @@ export async function uploadAppSource(
           'Content-Type': 'application/zip',
           'Content-Length': String(body.byteLength),
           [MONIKER_HEADER]: request.itemId,
+          ...(options.ifMatch ? { 'If-Match': options.ifMatch } : {}),
         },
         body,
       },
@@ -266,37 +381,94 @@ export async function uploadAppSource(
     );
     if (resp.status === 404) {
       await resp.text().catch(() => undefined);
-      return { status: 'skipped', reason: 'not-enabled' };
+      return { outcome: { status: 'skipped', reason: 'not-enabled' } };
     }
     if (resp.status === 413) {
       await resp.text().catch(() => undefined);
       return {
-        status: 'skipped',
-        reason: 'too-large',
-        sizeBytes: body.byteLength,
-        limitBytes: options.maxBytes ?? MAX_SOURCE_ZIP_BYTES,
+        outcome: {
+          status: 'skipped',
+          reason: 'too-large',
+          sizeBytes: body.byteLength,
+          limitBytes: options.maxBytes ?? MAX_SOURCE_ZIP_BYTES,
+        },
+      };
+    }
+    if (resp.status === 412) {
+      const text = await resp.text().catch(() => '');
+      return {
+        outcome: {
+          status: 'conflict',
+          ...readConflictDetails(resp.headers, text),
+        },
+      };
+    }
+    if (resp.status === 409) {
+      const text = await resp.text().catch(() => '');
+      const code = parseErrorEnvelope(text).code;
+      if (
+        code === 'SourceManagedByGitHub' ||
+        resp.headers.get('X-Rayfin-Source-Provider') === 'github'
+      ) {
+        return {
+          outcome: { status: 'skipped', reason: 'managed-by-github' },
+        };
+      }
+      return {
+        outcome: {
+          status: 'failed',
+          message: `Source upload failed: HTTP 409 ${text}`.trim(),
+        },
       };
     }
     const text = await throwIfNotOk(resp, 'Source upload failed');
     let sha256: string | undefined;
+    let revision: number | undefined;
     try {
-      const parsed = JSON.parse(text) as { sha256?: unknown };
+      const parsed = JSON.parse(text) as {
+        sha256?: unknown;
+        revision?: unknown;
+      };
       if (typeof parsed.sha256 === 'string') sha256 = parsed.sha256;
+      revision = parseRevision(parsed.revision);
     } catch {
-      // The upload succeeded; a non-JSON body only loses the hash.
+      // The upload succeeded; a non-JSON body only loses the metadata.
     }
+    revision ??= parseRevision(resp.headers.get('X-Rayfin-Source-Revision'));
     return {
-      status: 'uploaded',
-      fileCount: pkg.fileCount,
-      sizeBytes: body.byteLength,
-      ...(sha256 ? { sha256 } : {}),
+      outcome: {
+        status: 'uploaded',
+        fileCount: pkg.fileCount,
+        sizeBytes: body.byteLength,
+        ...(sha256 ? { sha256 } : {}),
+        ...(revision !== undefined ? { revision } : {}),
+      },
+      zip: pkg.zip,
     };
   } catch (error) {
     return {
-      status: 'failed',
-      message: error instanceof Error ? error.message : String(error),
+      outcome: {
+        status: 'failed',
+        message: error instanceof Error ? error.message : String(error),
+      },
     };
   }
+}
+
+/**
+ * Package `projectRoot` and store it with the item. Never rejects: every
+ * problem is reported through the returned outcome so a successful deploy is
+ * never failed by source storage.
+ */
+export async function uploadAppSource(
+  request: UploadAppSourceRequest,
+  options: {
+    diagnostics?: Diagnostics;
+    maxBytes?: number;
+    ifMatch?: string;
+  } = {}
+): Promise<AppSourceUploadOutcome> {
+  return (await storeAppSource(request, options)).outcome;
 }
 
 /** Downloaded source archive and its server metadata. */
@@ -305,13 +477,16 @@ export interface DownloadedAppSource {
   sha256?: string;
   deploymentId?: string;
   uploadedAt?: string;
+  /** Source revision of the archive, when the server reports one. */
+  revision?: number;
 }
 
 /**
  * Download the stored source archive for an item.
  *
  * @throws `AppSourceHttpError` with status 404 when nothing is stored and 403
- *   when the caller lacks Write access; other failures throw `HttpError`.
+ *   when the caller lacks Write access; `AppSourceManagedByGitHubError` when
+ *   the code lives in GitHub; other failures throw `HttpError`.
  */
 export async function downloadAppSource(
   request: Omit<UploadAppSourceRequest, 'projectRoot' | 'deploymentId'>,
@@ -340,6 +515,11 @@ export async function downloadAppSource(
       403
     );
   }
+  if (resp.status === 409) {
+    // The only download conflict is "the code lives in GitHub".
+    await resp.text().catch(() => undefined);
+    throw new AppSourceManagedByGitHubError(readManagedByGitHub(resp.headers));
+  }
   if (!resp.ok) {
     await throwIfNotOk(resp, 'Source download failed');
   }
@@ -351,7 +531,22 @@ export async function downloadAppSource(
     sha256: header('X-Rayfin-Source-Sha256'),
     deploymentId: header('X-Rayfin-Source-Deployment-Id'),
     uploadedAt: header('X-Rayfin-Source-Uploaded-At'),
+    ...(parseRevision(header('X-Rayfin-Source-Revision')) !== undefined
+      ? { revision: parseRevision(header('X-Rayfin-Source-Revision')) }
+      : {}),
   };
+}
+
+/** Thrown when the item's source lives in GitHub rather than OneLake. */
+export class AppSourceManagedByGitHubError extends Error {
+  constructor(public readonly details: ManagedByGitHubDetails) {
+    super(
+      details.repo
+        ? `This app's code lives in GitHub: github.com/${details.repo}`
+        : "This app's code lives in GitHub."
+    );
+    this.name = 'AppSourceManagedByGitHubError';
+  }
 }
 
 /** Thrown by {@link extractZipSafely} for an archive it refuses to extract. */
@@ -419,6 +614,56 @@ function readEntry(zip: yauzl.ZipFile, entry: yauzl.Entry): Promise<Buffer> {
       stream.on('error', reject);
     });
   });
+}
+
+/**
+ * Read every file of a source archive into memory, keyed by POSIX path.
+ * Applies the same entry validation as {@link extractZipSafely}; directory
+ * entries are skipped.
+ */
+export async function readZipFiles(
+  buffer: Buffer,
+  options: { maxBytes?: number } = {}
+): Promise<Map<string, Buffer>> {
+  const maxBytes = options.maxBytes ?? MAX_SOURCE_EXTRACT_BYTES;
+  let zip: yauzl.ZipFile;
+  try {
+    zip = await openZip(buffer);
+  } catch (error) {
+    throw new UnsafeArchiveError(
+      `The source archive is not a valid zip: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  try {
+    const entries = await readAllEntries(zip);
+    const files = new Map<string, Buffer>();
+    let total = 0;
+    for (const entry of entries) {
+      const reason = unsafeEntryReason(entry.fileName);
+      if (reason) {
+        throw new UnsafeArchiveError(
+          `The source archive contains an unsafe entry (${reason}): ${entry.fileName}`
+        );
+      }
+      if (((entry.externalFileAttributes >>> 16) & S_IFMT) === S_IFLNK) {
+        throw new UnsafeArchiveError(
+          `The source archive contains a symbolic link: ${entry.fileName}`
+        );
+      }
+      if (entry.fileName.endsWith('/')) continue;
+      total += entry.uncompressedSize;
+      if (total > maxBytes) {
+        throw new UnsafeArchiveError(
+          'The source archive expands beyond the allowed size.'
+        );
+      }
+      const segments = entry.fileName.split('/').filter(Boolean);
+      files.set(posix.join(...segments), await readEntry(zip, entry));
+    }
+    return files;
+  } finally {
+    zip.close();
+  }
 }
 
 /**

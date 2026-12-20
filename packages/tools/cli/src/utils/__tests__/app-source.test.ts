@@ -13,12 +13,15 @@ import { dirname, join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  AppSourceManagedByGitHubError,
   UnsafeArchiveError,
   collectSourceFiles,
   downloadAppSource,
   extractZipSafely,
   isSourceUploadDisabledByEnv,
   packageAppSource,
+  readZipFiles,
+  storeAppSource,
   unsafeEntryReason,
   uploadAppSource,
 } from '../app-source.js';
@@ -401,5 +404,121 @@ describe('source upload', () => {
     await expect(downloadAppSource(target)).rejects.toMatchObject({
       statusCode: 403,
     });
+  });
+
+  it('sends If-Match and reads the new revision', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ sha256: 'abc', revision: 5 }), {
+        status: 200,
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await storeAppSource(request(root), { ifMatch: '"4"' });
+
+    expect(result.outcome).toMatchObject({ status: 'uploaded', revision: 5 });
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'If-Match': '"4"',
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/[?&]ifMatch=4(&|$)/);
+    expect([...(await readZipFiles(result.zip!)).keys()]).toEqual([
+      'package.json',
+    ]);
+  });
+
+  it('reads the new revision from the response header', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{}', {
+          status: 200,
+          headers: { 'X-Rayfin-Source-Revision': '6' },
+        })
+      )
+    );
+
+    const result = await storeAppSource(request(root), { ifMatch: '*' });
+
+    expect(result.outcome).toMatchObject({ status: 'uploaded', revision: 6 });
+  });
+
+  it('reports a 412 as a conflict with who updated the source', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { code: 'SourceConflict' } }), {
+          status: 412,
+          headers: {
+            'X-Rayfin-Source-Revision': '7',
+            'X-Rayfin-Source-Updated-By': 'ana@contoso.com',
+          },
+        })
+      )
+    );
+    const { outcome } = await storeAppSource(request(root), { ifMatch: '"6"' });
+    expect(outcome).toEqual({
+      status: 'conflict',
+      currentRevision: 7,
+      updatedBy: 'ana@contoso.com',
+    });
+  });
+
+  it('skips the upload when the code lives in GitHub (409)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ error: { code: 'SourceManagedByGitHub' } }),
+            { status: 409, headers: { 'X-Rayfin-Source-Provider': 'github' } }
+          )
+        )
+    );
+    const { outcome } = await storeAppSource(request(root), {});
+    expect(outcome).toEqual({ status: 'skipped', reason: 'managed-by-github' });
+  });
+
+  it('reads the revision on download and maps 409 to the GitHub error', async () => {
+    const target = {
+      itemEndpoint: 'https://api.example/x',
+      authorizationHeader: 'Bearer t',
+      itemId: 'item',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(new Uint8Array([1, 2]), {
+          status: 200,
+          headers: { 'X-Rayfin-Source-Revision': '3' },
+        })
+      )
+    );
+    expect((await downloadAppSource(target)).revision).toBe(3);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('', {
+          status: 409,
+          headers: {
+            'X-Rayfin-Source-Repo': 'o/r',
+            'X-Rayfin-Source-Branch': 'dev',
+          },
+        })
+      )
+    );
+    const error = await downloadAppSource(target).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AppSourceManagedByGitHubError);
+    expect((error as AppSourceManagedByGitHubError).details).toEqual({
+      repo: 'o/r',
+      branch: 'dev',
+    });
+  });
+
+  it('never packages local sync state', async () => {
+    write(root, 'rayfin/.source/state.json', '{}');
+    write(root, 'rayfin/.source/base.zip', 'zip');
+    expect(await collectSourceFiles(root)).toEqual(['package.json']);
   });
 });

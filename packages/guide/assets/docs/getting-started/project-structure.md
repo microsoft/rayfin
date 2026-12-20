@@ -267,6 +267,30 @@ Configure an email provider for magic links, password resets, and email verifica
 | `buildCommand` | `string` | — | Shell command run from the resolved static-hosting path before packaging (for example, `npm run build`). |
 | `indexDocument` | `string` | — | Default document served for the root path (e.g. `index.html`). |
 
+#### `source`
+
+Where the app's code lives.
+Omit the block to keep source in OneLake: `rayfin up` stores a snapshot with each deploy.
+`npx rayfin source connect github` writes this block for you.
+
+```yaml
+source:
+  provider: github
+  github:
+    repo: contoso/sales-app
+    branch: main
+    path: apps/sales
+    requireClean: false
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `provider` | `"onelake"` \| `"github"` | `"onelake"` (`"github"` when a `github` block is present) | Where the app's code is stored. |
+| `github.repo` | `string` | — | GitHub repository as `owner/name`. |
+| `github.branch` | `string` | `"main"` | Branch that holds the deployable code. |
+| `github.path` | `string` | — | Folder inside the repository that holds the project, for repositories with several apps. |
+| `github.requireClean` | `boolean` | `false` | Block `rayfin up` when the checkout has uncommitted or unpushed changes, instead of warning. |
+
 > **Tip:** All string values support environment variable interpolation with `${VAR}` and `${VAR:-default}` syntax.
 > Variables are resolved from `rayfin/.env` and the shell environment.
 > See [Environment Variable Interpolation](../cli/env-interpolation.md) for details.
@@ -285,6 +309,12 @@ You should not need to edit it.
 If you do not want deployments to share the scaffold lineage, you can safely delete `rayfin/.project.json`.
 Deployments continue to work and stop reporting the origin correlation.
 To keep the marker local, add it to `.gitignore` before committing it; if it is already tracked, remove it from source control.
+
+### rayfin/.source/
+
+`rayfin/.source/` records which stored source revision this copy was last synced with (`state.json`), the matching snapshot used for merges (`base.zip`), and backups taken before `rayfin pull` changes files (`backups/`).
+It is local to your machine, is never stored with a deploy, and should not be committed.
+`npx rayfin source connect github` adds it to `.gitignore`.
 
 ### rayfin/data/*.ts
 

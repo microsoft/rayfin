@@ -18,10 +18,14 @@
 import {
   composeFabricItemDeepLink,
   validateFunctionsConfig,
+  validateSourceConfig,
 } from '../../config/index.js';
 import { resolveFabricPortalUrl } from '../../fabric.js';
 import type { ConnectorConfigApplyResult } from '../../services/connectors/index.js';
-import type { AppSourceUploadOutcome } from '../../services/static-hosting/index.js';
+import type {
+  AppSourceUploadOutcome,
+  SourcePlan,
+} from '../../services/static-hosting/index.js';
 import { type Workflow, cancelled, failed, ok } from '../types.js';
 
 import { applyConnectorConfigs } from './steps/apply-connector-configs.js';
@@ -54,6 +58,7 @@ import { resolveOrCreateItem } from './steps/resolve-or-create-item.js';
 import { resolveWorkspace } from './steps/resolve-workspace.js';
 import {
   describeAppSourceUploadWarning,
+  preflightAppSource,
   uploadAppSource,
 } from './steps/upload-app-source.js';
 import { validateRequest } from './steps/validate-request.js';
@@ -102,6 +107,18 @@ export const runUpWorkflow: Workflow<
     return failed(
       'invalid-functions-config',
       `functions block in rayfin.yml has validation errors:\n${functionsErrors
+        .map((error) => `  • ${error.field}: ${error.message}`)
+        .join('\n')}`,
+      undefined,
+      notices
+    );
+  }
+
+  const sourceErrors = validateSourceConfig(req.config.source);
+  if (sourceErrors.length > 0) {
+    return failed(
+      'invalid-source-config',
+      `source block in rayfin.yml has validation errors:\n${sourceErrors
         .map((error) => `  • ${error.field}: ${error.message}`)
         .join('\n')}`,
       undefined,
@@ -273,6 +290,41 @@ export const runUpWorkflow: Workflow<
       })
     );
     const publishableKey = await deps.workload.getPublishableKey(target);
+
+    // The freshness gate runs before any settings, schema or content change
+    // so a Builder who is behind the stored source is stopped with nothing
+    // half-deployed.
+    const staticWillDeploy =
+      req.config.services.staticHosting?.enabled === true &&
+      !req.excludeStaticHosting;
+    let sourcePlan: SourcePlan | undefined;
+    let sourceDeployHeaders: Record<string, string> | undefined;
+    if (staticWillDeploy && req.uploadSource) {
+      if (isCancelled()) return cancelWithFacts();
+      progress.report({ phase: 'source', message: 'Checking app source' });
+      const preflight = await preflightAppSource(
+        {
+          target,
+          projectRoot: req.projectRoot,
+          config: req.config,
+          workspaceId: workspace.id,
+          force: req.force === true,
+        },
+        { staticHosting: deps.staticHosting }
+      );
+      if (preflight.status === 'blocked') {
+        return failed(
+          preflight.code,
+          preflight.message,
+          undefined,
+          notices,
+          uniqueWarnings()
+        );
+      }
+      sourcePlan = preflight.plan;
+      sourceDeployHeaders = preflight.deployHeaders;
+      warnings.push(...(preflight.warnings ?? []));
+    }
 
     if (isCancelled()) return cancelWithFacts();
     const redirect = await ensureLocalDevRedirectUris(
@@ -470,7 +522,14 @@ export const runUpWorkflow: Workflow<
 
       try {
         const staticResult = await deployStatic(
-          { target, config: staticConfig, projectRoot: req.projectRoot },
+          {
+            target,
+            config: staticConfig,
+            projectRoot: req.projectRoot,
+            ...(sourceDeployHeaders
+              ? { extraHeaders: sourceDeployHeaders }
+              : {}),
+          },
           { staticHosting: deps.staticHosting }
         );
         if (staticResult.hostingUrl) {
@@ -491,12 +550,20 @@ export const runUpWorkflow: Workflow<
     // generated file never reaches the stored source.
     if (staticDeployed && req.uploadSource) {
       if (isCancelled()) return cancelWithFacts();
-      progress.report({ phase: 'source', message: 'Storing app source' });
+      progress.report({
+        phase: 'source',
+        message:
+          sourcePlan?.provider === 'github'
+            ? 'Recording deployed commit'
+            : 'Storing app source',
+      });
       sourceUpload = await uploadAppSource(
         {
           target,
           projectRoot: req.projectRoot,
           deploymentId: staticDeploymentId,
+          workspaceId: workspace.id,
+          ...(sourcePlan ? { plan: sourcePlan } : {}),
         },
         { staticHosting: deps.staticHosting }
       );

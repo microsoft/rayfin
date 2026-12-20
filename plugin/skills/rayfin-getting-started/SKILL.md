@@ -49,7 +49,10 @@ project and continue in place. Never stand up a nested or sibling project.
 - **Continuing an app someone already deployed →** in an empty directory run
   `npx -y @microsoft/rayfin-cli pull --workspace-id <ws> --item-id <item>`. It downloads the
   source stored with the latest deploy (Write access required) and binds the directory so
-  `rayfin up` redeploys the same app. Then load the in-project skill.
+  `rayfin up` redeploys the same app. If the app's code lives in GitHub, `pull` clones that
+  repository instead (you need access to it). Then load the in-project skill.
+- **Already have a copy of a deployed app →** run `npx rayfin source status` and, if it is
+  behind, `npx rayfin pull` before editing so you build on the latest deployed code.
 - **Existing non-Rayfin app here →** add Rayfin in place with `npx rayfin init` (don't
   scaffold a separate project), then load the in-project skill.
 - **Empty directory →** scaffold (below), then load the in-project skill from the project root.

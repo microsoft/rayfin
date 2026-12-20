@@ -511,6 +511,12 @@ function renderSuccess(
       `  - App source: stored (${data.sourceUpload.fileCount} files) — collaborators with Write access can run 'rayfin pull'`
     );
   }
+  if (data.sourceUpload?.status === 'recorded') {
+    modeLog(
+      mode,
+      `  - App source: commit ${data.sourceUpload.commit.slice(0, 12)} recorded${data.sourceUpload.dirty ? ' (deployed with local changes)' : ''}`
+    );
+  }
   modeLog(mode, `\n🎉 Project "${projectName}" is now deployed to Fabric!`);
   modeLog(mode, `   • Open in Fabric portal: ${data.portalUrl}`);
   if (data.hostingUrl) {

@@ -41,6 +41,7 @@ if (!isInitInvocation(process.argv)) {
     { logoutCommand },
     { docsCommand },
     { pullCommand },
+    { sourceCommand },
   ] = await Promise.all([
     import('./commands/dev/dev.js'),
     import('./commands/up/up.js'),
@@ -52,6 +53,7 @@ if (!isInitInvocation(process.argv)) {
     import('./commands/logout.js'),
     import('./commands/docs/docs.js'),
     import('./commands/pull.js'),
+    import('./commands/source.js'),
   ]);
   for (const command of [
     devCommand,
@@ -64,6 +66,7 @@ if (!isInitInvocation(process.argv)) {
     logoutCommand,
     docsCommand,
     pullCommand,
+    sourceCommand,
   ]) {
     program.addCommand(command);
   }

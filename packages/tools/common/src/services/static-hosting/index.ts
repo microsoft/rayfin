@@ -87,7 +87,85 @@ export interface UploadAppSourceRequest {
   itemId: string;
   /** Static deployment id the source belongs to, when the deploy returned one. */
   deploymentId?: string;
+  /** Fabric workspace id, recorded in the local source state. */
+  workspaceId?: string;
+  /**
+   * Plan returned by {@link StaticHostingService.preflightSource}. When
+   * absent the source is stored unconditionally (no revision check).
+   */
+  plan?: SourcePlan;
 }
+
+/** Inputs for {@link StaticHostingService.preflightSource}. */
+export interface SourcePreflightRequest {
+  /** Absolute path to the Rayfin project root. */
+  projectRoot: string;
+  /** Parsed `rayfin.yml`; its `source:` block selects the provider. */
+  config: RayfinConfig;
+  /** Workload item endpoint (the `__private/...` routes hang off it). */
+  itemEndpoint: string;
+  /** Pre-formatted `Authorization` header value. */
+  authorizationHeader: string;
+  /** Rayfin item id, sent as the workload resource moniker. */
+  itemId: string;
+  /** Fabric workspace id. */
+  workspaceId: string;
+  /** Skip the freshness gate and overwrite newer stored source. */
+  force: boolean;
+}
+
+/**
+ * How source is reconciled once the static deploy succeeds.
+ *
+ * - `onelake` — upload a snapshot; `ifMatch` is the `If-Match` value sent
+ *   with it (`"<revision>"`, `"0"` or `*`).
+ * - `github` — the code lives in GitHub; record the deployed commit.
+ * - `unchecked` — the server does not support revision checks; upload a
+ *   snapshot unconditionally.
+ */
+export type SourcePlan =
+  | { provider: 'onelake'; ifMatch: string; baseRevision?: number }
+  | {
+      provider: 'github';
+      commit: string;
+      dirty: boolean;
+      /** Binding revision observed during preflight. */
+      revision: number;
+      /** Branch/path to write back when `rayfin.yml` diverged from the server. */
+      syncBinding?: {
+        owner: string;
+        repo: string;
+        branch: string;
+        path?: string;
+      };
+    }
+  | { provider: 'unchecked' };
+
+/** Outcome of {@link StaticHostingService.preflightSource}. */
+export type SourcePreflightResult =
+  | {
+      status: 'proceed';
+      plan: SourcePlan;
+      /** Extra headers to send with the static deploy request. */
+      deployHeaders?: Record<string, string>;
+      /** Non-fatal advisories (e.g. uncommitted changes in GitHub mode). */
+      warnings?: string[];
+    }
+  | {
+      status: 'blocked';
+      /**
+       * `source-behind` — newer source is stored; `source-provider-mismatch`
+       * — `rayfin.yml` and the server disagree on where the code lives;
+       * `source-not-clean` — GitHub mode with `requireClean` and local
+       * changes; `source-check-failed` — the check itself failed.
+       */
+      code:
+        | 'source-behind'
+        | 'source-provider-mismatch'
+        | 'source-not-clean'
+        | 'source-check-failed';
+      message: string;
+    };
 
 /**
  * Outcome of storing the project source alongside a static deploy.
@@ -105,15 +183,39 @@ export type AppSourceUploadOutcome =
       sizeBytes: number;
       /** Server-reported SHA-256 of the stored archive, when returned. */
       sha256?: string;
+      /** Source revision assigned by the server, when returned. */
+      revision?: number;
+    }
+  | {
+      status: 'recorded';
+      /** Git commit recorded as deployed (GitHub mode). */
+      commit: string;
+      /** Whether the working tree had uncommitted or unpushed changes. */
+      dirty: boolean;
+    }
+  | {
+      status: 'conflict';
+      /** Revision currently stored on the server, when reported. */
+      currentRevision?: number;
+      /** Who stored it, when reported. */
+      updatedBy?: string;
+      /** When it was stored (ISO 8601), when reported. */
+      updatedAt?: string;
     }
   | {
       status: 'skipped';
       /**
        * `disabled` — opted out by the caller; `not-enabled` — the service
        * does not accept source for this item; `too-large` — the archive is
-       * over the size limit; `empty` — nothing to package.
+       * over the size limit; `empty` — nothing to package;
+       * `managed-by-github` — the item's code lives in GitHub.
        */
-      reason: 'disabled' | 'not-enabled' | 'too-large' | 'empty';
+      reason:
+        | 'disabled'
+        | 'not-enabled'
+        | 'too-large'
+        | 'empty'
+        | 'managed-by-github';
       /** Archive size in bytes, when known (set for `too-large`). */
       sizeBytes?: number;
       /** Size limit in bytes, set for `too-large`. */
@@ -166,6 +268,18 @@ export interface StaticHostingService {
   uploadSource?(
     request: UploadAppSourceRequest
   ): Promise<AppSourceUploadOutcome>;
+
+  /**
+   * Check, before anything is deployed, that the local project is not behind
+   * the source stored for the item and that `rayfin.yml` agrees with the
+   * server on where the code lives. The returned plan is handed back to
+   * {@link uploadSource} after the static deploy.
+   *
+   * Optional — a host without it stores source unconditionally.
+   */
+  preflightSource?(
+    request: SourcePreflightRequest
+  ): Promise<SourcePreflightResult>;
 
   /**
    * Persist a hosting URL after deployment: register the redirect URI, apply

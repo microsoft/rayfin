@@ -117,3 +117,21 @@ export type {
   ServiceDependencyState,
   ServiceDependencyValidationError,
 } from './serviceDependencies.js';
+
+export {
+  DEFAULT_SOURCE_BRANCH,
+  isValidGitBranch,
+  isValidGitHubRepo,
+  isValidSourcePath,
+  normalizeSourcePath,
+  resolveSourceConfig,
+  validateSourceConfig,
+} from './source.js';
+export type {
+  ResolvedGitHubSource,
+  ResolvedSourceConfig,
+  SourceConfig,
+  SourceConfigValidationError,
+  SourceGitHubConfig,
+  SourceProvider,
+} from './source.js';

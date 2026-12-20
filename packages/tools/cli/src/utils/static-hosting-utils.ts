@@ -16,6 +16,11 @@ import { translateStaticHostingAccessError } from '@microsoft/rayfin-tools-commo
 import archiver from 'archiver';
 
 import {
+  BASE_SOURCE_REVISION_HEADER,
+  readConflictDetails,
+  withQueryParam,
+} from './app-source.js';
+import {
   resolveServiceSubpath,
   resolveServiceRoot,
   runServiceBuildCommand,
@@ -368,8 +373,11 @@ export async function deployStaticContent(
   diagnostics?: Diagnostics
 ): Promise<StaticDeployResponse> {
   const body = new Uint8Array(zipBuffer);
+  const baseRevision = Object.entries(extraHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === BASE_SOURCE_REVISION_HEADER.toLowerCase()
+  )?.[1];
   const resp = await fabricFetch(
-    endpoint,
+    withQueryParam(endpoint, 'baseSourceRevision', baseRevision),
     {
       method: 'POST',
       headers: {
@@ -382,6 +390,19 @@ export async function deployStaticContent(
     },
     diagnostics
   );
+
+  if (resp.status === 412) {
+    const details = readConflictDetails(
+      resp.headers,
+      await resp.text().catch(() => '')
+    );
+    const who = details.updatedBy ? ` by ${details.updatedBy}` : '';
+    const when = details.updatedAt ? ` at ${details.updatedAt}` : '';
+    throw new Error(
+      `Someone deployed newer source for this app${who}${when} while you were deploying, so nothing was deployed.\n` +
+        "   Run 'rayfin pull' to merge their changes, then 'rayfin up' again."
+    );
+  }
 
   const text = await throwIfNotOk(
     resp,

@@ -772,6 +772,8 @@ describe('runUpWorkflow', () => {
         authorizationHeader: target.authorizationHeader,
         itemId: target.itemId,
         deploymentId: 'd1',
+        workspaceId: expect.any(String),
+        plan: { provider: 'unchecked' },
       });
       expect(deps.runtimeConfig.remove).toHaveBeenCalledBefore(
         deps.staticHosting.uploadSource as ReturnType<typeof vi.fn>
@@ -781,6 +783,76 @@ describe('runUpWorkflow', () => {
         sizeBytes: 10,
         fileCount: 2,
       });
+    });
+
+    it('blocks before settings and build when the stored source is newer', async () => {
+      const deps = depsWithSourceUpload();
+      deps.staticHosting.preflightSource = vi.fn().mockResolvedValue({
+        status: 'blocked',
+        code: 'source-behind',
+        message: 'newer source',
+      });
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: true }),
+        deps
+      );
+
+      expect(result).toMatchObject({
+        status: 'failed',
+        error: { code: 'source-behind' },
+      });
+      expect(deps.workload.applyRuntimeSettings).not.toHaveBeenCalled();
+      expect(deps.staticHosting.runBuild).not.toHaveBeenCalled();
+      expect(deps.staticHosting.deploy).not.toHaveBeenCalled();
+    });
+
+    it('passes --force, the deploy header and the plan through', async () => {
+      const deps = depsWithSourceUpload();
+      const plan = { provider: 'onelake', ifMatch: '"4"', baseRevision: 4 };
+      deps.staticHosting.preflightSource = vi.fn().mockResolvedValue({
+        status: 'proceed',
+        plan,
+        deployHeaders: { 'X-Rayfin-Base-Source-Revision': '4' },
+        warnings: ['heads up'],
+      });
+
+      const result = await runUpWorkflow(
+        baseRequest({ uploadSource: true, force: true }),
+        deps
+      );
+
+      expect(result.status).toBe('ok');
+      expect(deps.staticHosting.preflightSource).toHaveBeenCalledWith(
+        expect.objectContaining({ projectRoot: '/p', force: true })
+      );
+      expect(deps.staticHosting.deploy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ 'X-Rayfin-Base-Source-Revision': '4' })
+      );
+      expect(deps.staticHosting.uploadSource).toHaveBeenCalledWith(
+        expect.objectContaining({ plan })
+      );
+      expect(result.warnings).toContain('heads up');
+    });
+
+    it('rejects an invalid source block before deploying', async () => {
+      const deps = depsWithSourceUpload();
+      const request = baseRequest({ uploadSource: true });
+      (request.config as { source?: unknown }).source = {
+        provider: 'github',
+        github: { repo: 'not-a-repo' },
+      };
+
+      const result = await runUpWorkflow(request, deps);
+
+      expect(result).toMatchObject({
+        status: 'failed',
+        error: { code: 'invalid-source-config' },
+      });
+      expect(deps.staticHosting.deploy).not.toHaveBeenCalled();
     });
 
     it('does not store the source when opted out', async () => {

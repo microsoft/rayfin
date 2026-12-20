@@ -1,11 +1,16 @@
 /**
- * `rayfin pull` — download the source stored with a Fabric App's latest
- * deploy, bind the project to the same item, and install dependencies, so a
- * collaborator with Write access can keep building it.
+ * `rayfin pull` — bring a project up to date with the source stored for a
+ * Fabric App, or set up a new copy of it, so a collaborator with Write access
+ * can keep building it.
+ *
+ * - Empty directory: download the stored source (or clone the app's GitHub
+ *   repository), bind the project to the item and install dependencies.
+ * - Existing project: fast-forward when it has no local edits since its last
+ *   sync, otherwise three-way merge the stored source into it.
  */
 import { existsSync } from 'fs';
 import { mkdir } from 'fs/promises';
-import { join, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 
 import { Command } from 'commander';
 
@@ -13,6 +18,7 @@ import { CliHandledError } from '../errors.js';
 import { RayfinItemManager } from '../services/fabric/rayfin-item.js';
 import {
   AppSourceHttpError,
+  AppSourceManagedByGitHubError,
   type DownloadedAppSource,
   UnsafeArchiveError,
   downloadAppSource,
@@ -24,6 +30,11 @@ import {
   isDeployedRecord,
 } from '../utils/deployments-registry.js';
 import { formatBytes } from '../utils/format-utils.js';
+import {
+  GitClient,
+  gitHubCloneUrl,
+  isAccessFailure,
+} from '../utils/git-runner.js';
 import {
   type HydrateOptions,
   type HydrateResult,
@@ -44,6 +55,15 @@ import {
 } from '../utils/output-mode.js';
 import { spawnSafe } from '../utils/platform-utils.js';
 import { findRayfinProjectRoot } from '../utils/project-utils.js';
+import { type SourceBinding, getSourceBinding } from '../utils/source-api.js';
+import { stateForItem } from '../utils/source-freshness.js';
+import type { MergeConflict } from '../utils/source-merge.js';
+import { applyRemoteSource, describeConflict } from '../utils/source-pull.js';
+import {
+  readSourceState,
+  writeSourceBackup,
+  writeSourceState,
+} from '../utils/source-state.js';
 
 /** Commander option bag for `rayfin pull`, after root-flag merge. */
 export interface PullCommandOptions {
@@ -58,17 +78,23 @@ export interface PullCommandOptions {
   output?: OutputMode;
 }
 
+/** Item coordinates plus the token used to reach it. */
+export interface PullItemRequest {
+  token: string;
+  workspaceId: string;
+  itemId: string;
+}
+
 /** Side-effecting capabilities `runPull` composes; injectable for tests. */
 export interface PullDeps {
   acquireToken(
     tenantId: string | undefined,
     interactive: boolean
   ): Promise<string>;
-  download(request: {
-    token: string;
-    workspaceId: string;
-    itemId: string;
-  }): Promise<DownloadedAppSource>;
+  download(request: PullItemRequest): Promise<DownloadedAppSource>;
+  /** Source binding, or `null` when the service has none (older service). */
+  getBinding(request: PullItemRequest): Promise<SourceBinding | null>;
+  git(cwd: string): GitClient;
   hydrate(options: HydrateOptions): Promise<HydrateResult>;
   install(directory: string, mode: OutputMode): Promise<boolean>;
 }
@@ -117,17 +143,21 @@ async function installDependencies(
   });
 }
 
+function itemEndpointFor({ token, workspaceId, itemId }: PullItemRequest) {
+  const items = new RayfinItemManager(token);
+  return {
+    itemEndpoint: items.getRayfinItemEndpoint(workspaceId, itemId),
+    authorizationHeader: items.getAuthorizationHeader(),
+    itemId,
+  };
+}
+
 /** Production {@link PullDeps}. */
 export const defaultPullDeps: PullDeps = {
   acquireToken: acquireFabricToken,
-  async download({ token, workspaceId, itemId }) {
-    const items = new RayfinItemManager(token);
-    return downloadAppSource({
-      itemEndpoint: items.getRayfinItemEndpoint(workspaceId, itemId),
-      authorizationHeader: items.getAuthorizationHeader(),
-      itemId,
-    });
-  },
+  download: (request) => downloadAppSource(itemEndpointFor(request)),
+  getBinding: (request) => getSourceBinding(itemEndpointFor(request)),
+  git: (cwd) => new GitClient(cwd),
   hydrate: hydrateDeploymentFromFabric,
   install: installDependencies,
 };
@@ -204,6 +234,152 @@ function resolvePullTarget(
   };
 }
 
+/** How the project was brought up to date. */
+type PullSyncStatus =
+  | 'fresh'
+  | 'fast-forward'
+  | 'merged'
+  | 'up-to-date'
+  | 'cloned';
+
+interface PullOutcome {
+  projectRoot: string;
+  status: PullSyncStatus;
+  provider: 'onelake' | 'github';
+  fileCount: number;
+  source: DownloadedAppSource | null;
+  revision?: number;
+  conflicts: MergeConflict[];
+  backup?: string;
+  repo?: string;
+  /** Install dependencies afterwards (fresh copy or changed manifests). */
+  installNeeded: boolean;
+}
+
+const DEPENDENCY_FILES = new Set([
+  'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+]);
+
+function touchesDependencies(paths: readonly string[]): boolean {
+  return paths.some((path) => DEPENDENCY_FILES.has(path));
+}
+
+interface GitHubCoordinates {
+  repo?: string;
+  branch: string;
+  path?: string;
+}
+
+function gitHubCoordinates(
+  binding: SourceBinding | null,
+  error?: AppSourceManagedByGitHubError
+): GitHubCoordinates {
+  const gh = binding?.github;
+  if (gh) {
+    return {
+      repo: `${gh.owner}/${gh.repo}`,
+      branch: gh.branch,
+      ...(gh.path ? { path: gh.path } : {}),
+    };
+  }
+  return {
+    ...(error?.details.repo ? { repo: error.details.repo } : {}),
+    branch: error?.details.branch ?? 'main',
+  };
+}
+
+async function cloneFromGitHub(
+  target: PullTarget,
+  coordinates: GitHubCoordinates,
+  nonEmpty: boolean,
+  isProject: boolean,
+  binding: SourceBinding | null,
+  mode: OutputMode,
+  deps: PullDeps
+): Promise<PullOutcome> {
+  const repo = coordinates.repo;
+  const where = repo ? `github.com/${repo}` : 'a GitHub repository';
+  if (nonEmpty) {
+    fail(
+      mode,
+      `This app's code lives in ${where}, not in Fabric.`,
+      isProject
+        ? `Run 'git pull' in your checkout of ${where} to get the latest code.`
+        : `Pull into an empty directory to clone ${where}, or clone it yourself.`
+    );
+  }
+  if (!repo) {
+    fail(
+      mode,
+      "This app's code lives in GitHub, but the service did not say which repository.",
+      "Ask the app owner for the repository, or run 'rayfin source status' to see it."
+    );
+  }
+  const [owner, name] = repo.split('/');
+  const parent = dirname(target.directory);
+  await mkdir(parent, { recursive: true });
+  const git = deps.git(parent);
+  if (!(await git.isGitAvailable())) {
+    fail(
+      mode,
+      `This app's code lives in ${where}, and cloning it requires git.`,
+      "Install git (https://git-scm.com/downloads), then re-run 'rayfin pull'."
+    );
+  }
+  const spinner = createModeAwareSpinner(mode, `Cloning ${where}`, '⬇️', {
+    prefix: '[rayfin pull]',
+  });
+  const result = await git.clone(
+    gitHubCloneUrl(owner, name),
+    target.directory,
+    coordinates.branch
+  );
+  if (result.code !== 0) {
+    spinner.fail(`Could not clone ${where}`);
+    if (isAccessFailure(result)) {
+      fail(
+        mode,
+        `This app's code lives in ${where}, and you don't have access to it.`,
+        `Ask the app owner for access to ${where} (and sign in with 'gh auth login' or a git credential helper), then re-run 'rayfin pull'.`
+      );
+    }
+    fail(
+      mode,
+      `git clone failed: ${result.stderr.trim() || `exit ${result.code}`}`,
+      "Check your network connection and git setup, then re-run 'rayfin pull'."
+    );
+  }
+  spinner.succeed(`Cloned ${where} (${coordinates.branch})`);
+
+  const projectRoot = coordinates.path
+    ? join(target.directory, ...coordinates.path.split('/'))
+    : target.directory;
+  await writeSourceState(
+    projectRoot,
+    {
+      itemId: target.itemId,
+      workspaceId: target.workspaceId,
+      provider: 'github',
+      revision: binding?.revision ?? 0,
+    },
+    null
+  ).catch(() => undefined);
+  return {
+    projectRoot,
+    status: 'cloned',
+    provider: 'github',
+    fileCount: 0,
+    source: null,
+    ...(binding ? { revision: binding.revision } : {}),
+    conflicts: [],
+    repo,
+    installNeeded: true,
+  };
+}
+
 /**
  * Execute `rayfin pull`. Resolves on success and throws a handled error on
  * failure, after rendering.
@@ -219,13 +395,15 @@ export async function runPull(
   });
   const target = resolvePullTarget(directoryArg, options, mode);
 
-  if (!options.force && (await isNonEmptyDirectory(target.directory))) {
+  const nonEmpty = await isNonEmptyDirectory(target.directory);
+  const isProject = existsSync(join(target.directory, 'rayfin', 'rayfin.yml'));
+  // An existing project is merged into; anything else non-empty needs --force.
+  const mergeMode = nonEmpty && isProject && !options.force;
+  if (nonEmpty && !isProject && !options.force) {
     fail(
       mode,
       `${target.directory} is not empty; pulling would overwrite files in it.`,
-      target.boundProject
-        ? 'Commit or back up your local changes, then re-run with --force to overwrite them with the stored source.'
-        : 'Choose an empty directory, or re-run with --force to overwrite matching files.'
+      'Choose an empty directory, or re-run with --force to overwrite matching files.'
     );
   }
 
@@ -241,7 +419,137 @@ export async function runPull(
       error
     );
   }
+  const item: PullItemRequest = {
+    token,
+    workspaceId: target.workspaceId,
+    itemId: target.itemId,
+  };
 
+  // Best effort: an older service has no binding and the download still works.
+  const binding = await deps.getBinding(item).catch(() => null);
+
+  let outcome: PullOutcome;
+  if (binding?.provider === 'github') {
+    outcome = await cloneFromGitHub(
+      target,
+      gitHubCoordinates(binding),
+      nonEmpty,
+      isProject,
+      binding,
+      mode,
+      deps
+    );
+  } else {
+    const state = mergeMode
+      ? stateForItem(await readSourceState(target.directory), target.itemId)
+      : undefined;
+    if (
+      mergeMode &&
+      binding &&
+      binding.revision > 0 &&
+      state?.revision === binding.revision
+    ) {
+      outcome = {
+        projectRoot: target.directory,
+        status: 'up-to-date',
+        provider: 'onelake',
+        fileCount: 0,
+        source: null,
+        revision: binding.revision,
+        conflicts: [],
+        installNeeded: false,
+      };
+    } else {
+      outcome = await pullFromOneLake(
+        target,
+        item,
+        binding,
+        { nonEmpty, isProject, mergeMode },
+        mode,
+        deps
+      );
+    }
+  }
+
+  const warnings: string[] = [];
+  let bound = false;
+  if (outcome.status !== 'up-to-date') {
+    try {
+      await deps.hydrate({
+        projectRoot: outcome.projectRoot,
+        workspaceId: target.workspaceId,
+        itemId: target.itemId,
+        tenantId: target.tenantId,
+        interactive,
+      });
+      bound = true;
+      modeLog(mode, '✅ Bound project to the deployed app');
+    } catch (error) {
+      const message =
+        `Source pulled, but the project could not be bound to the app: ${error instanceof Error ? error.message : String(error)}\n` +
+        `   Run 'rayfin up --workspace-id ${target.workspaceId}' from ${outcome.projectRoot} to bind it.`;
+      warnings.push(message);
+      modeWarn(mode, `⚠️  ${message}`);
+    }
+  } else {
+    bound = true;
+  }
+
+  let installed: boolean | null = null;
+  if (
+    outcome.installNeeded &&
+    !options.skipInstall &&
+    existsSync(join(outcome.projectRoot, 'package.json'))
+  ) {
+    installed = await deps.install(outcome.projectRoot, mode);
+    if (!installed) {
+      const message =
+        "Dependencies were not installed. Run 'npm install' in the project directory.";
+      warnings.push(message);
+      modeWarn(mode, `⚠️  ${message}`);
+    }
+  }
+
+  if (mode === 'json') {
+    emitJson({
+      status: 'success',
+      command: 'pull',
+      directory: outcome.projectRoot,
+      workspaceId: target.workspaceId,
+      itemId: target.itemId,
+      fileCount: outcome.fileCount,
+      sync: outcome.status,
+      provider: outcome.provider,
+      revision: outcome.revision ?? null,
+      ...(outcome.repo ? { repo: outcome.repo } : {}),
+      conflicts: outcome.conflicts,
+      backup: outcome.backup ?? null,
+      source: outcome.source
+        ? {
+            sizeBytes: outcome.source.zip.byteLength,
+            sha256: outcome.source.sha256 ?? null,
+            deploymentId: outcome.source.deploymentId ?? null,
+            uploadedAt: outcome.source.uploadedAt ?? null,
+          }
+        : null,
+      bound,
+      dependenciesInstalled: installed,
+      warnings,
+    });
+    return;
+  }
+
+  renderOutcome(outcome, bound, mode);
+}
+
+async function pullFromOneLake(
+  target: PullTarget,
+  item: PullItemRequest,
+  binding: SourceBinding | null,
+  layout: { nonEmpty: boolean; isProject: boolean; mergeMode: boolean },
+  mode: OutputMode,
+  deps: PullDeps
+): Promise<PullOutcome> {
   const downloadSpinner = createModeAwareSpinner(
     mode,
     'Downloading app source',
@@ -250,12 +558,20 @@ export async function runPull(
   );
   let source: DownloadedAppSource;
   try {
-    source = await deps.download({
-      token,
-      workspaceId: target.workspaceId,
-      itemId: target.itemId,
-    });
+    source = await deps.download(item);
   } catch (error) {
+    if (error instanceof AppSourceManagedByGitHubError) {
+      downloadSpinner.succeed("This app's code lives in GitHub");
+      return cloneFromGitHub(
+        target,
+        gitHubCoordinates(binding, error),
+        layout.nonEmpty,
+        layout.isProject,
+        binding,
+        mode,
+        deps
+      );
+    }
     downloadSpinner.fail('Could not download app source');
     if (error instanceof AppSourceHttpError && error.statusCode === 404) {
       fail(
@@ -283,85 +599,152 @@ export async function runPull(
   downloadSpinner.succeed(
     `App source downloaded (${formatBytes(source.zip.byteLength)})`
   );
+  const revision = source.revision ?? binding?.revision;
 
-  let files: string[];
-  try {
-    await mkdir(target.directory, { recursive: true });
-    files = await extractZipSafely(source.zip, target.directory);
-  } catch (error) {
-    const hint =
-      error instanceof UnsafeArchiveError
-        ? 'The stored archive was refused for safety and nothing was written. Redeploy the app to replace it.'
-        : 'Check that the directory is writable, then re-run with --force.';
-    fail(
-      mode,
-      `Could not extract app source: ${error instanceof Error ? error.message : String(error)}`,
-      hint,
-      error
-    );
-  }
-  modeLog(mode, `✅ Extracted ${files.length} files into ${target.directory}`);
-
-  const warnings: string[] = [];
-  let bound = false;
-  try {
-    await deps.hydrate({
-      projectRoot: target.directory,
-      workspaceId: target.workspaceId,
-      itemId: target.itemId,
-      tenantId: target.tenantId,
-      interactive,
-    });
-    bound = true;
-    modeLog(mode, '✅ Bound project to the deployed app');
-  } catch (error) {
-    const message =
-      `Source pulled, but the project could not be bound to the app: ${error instanceof Error ? error.message : String(error)}\n` +
-      `   Run 'rayfin up --workspace-id ${target.workspaceId}' from ${target.directory} to bind it.`;
-    warnings.push(message);
-    modeWarn(mode, `⚠️  ${message}`);
-  }
-
-  let installed: boolean | null = null;
-  if (
-    !options.skipInstall &&
-    existsSync(join(target.directory, 'package.json'))
-  ) {
-    installed = await deps.install(target.directory, mode);
-    if (!installed) {
-      const message =
-        "Dependencies were not installed. Run 'npm install' in the project directory.";
-      warnings.push(message);
-      modeWarn(mode, `⚠️  ${message}`);
+  let outcome: PullOutcome;
+  if (layout.mergeMode) {
+    let applied;
+    try {
+      applied = await applyRemoteSource(target.directory, source.zip);
+    } catch (error) {
+      const hint =
+        error instanceof UnsafeArchiveError
+          ? 'The stored archive was refused for safety and nothing was written. Redeploy the app to replace it.'
+          : 'Check that the project directory is writable, then re-run rayfin pull.';
+      fail(
+        mode,
+        `Could not merge app source: ${error instanceof Error ? error.message : String(error)}`,
+        hint,
+        error
+      );
     }
+    outcome = {
+      projectRoot: target.directory,
+      status: applied.status,
+      provider: 'onelake',
+      fileCount: applied.updated.length,
+      source,
+      ...(revision !== undefined ? { revision } : {}),
+      conflicts: applied.conflicts,
+      backup: applied.backup,
+      installNeeded: touchesDependencies([
+        ...applied.updated,
+        ...applied.conflicts.map((conflict) => conflict.path),
+      ]),
+    };
+  } else {
+    let backup: string | undefined;
+    if (layout.nonEmpty && layout.isProject) {
+      backup = await writeSourceBackup(target.directory).catch(() => undefined);
+    }
+    let files: string[];
+    try {
+      await mkdir(target.directory, { recursive: true });
+      files = await extractZipSafely(source.zip, target.directory);
+    } catch (error) {
+      const hint =
+        error instanceof UnsafeArchiveError
+          ? 'The stored archive was refused for safety and nothing was written. Redeploy the app to replace it.'
+          : 'Check that the directory is writable, then re-run with --force.';
+      fail(
+        mode,
+        `Could not extract app source: ${error instanceof Error ? error.message : String(error)}`,
+        hint,
+        error
+      );
+    }
+    modeLog(
+      mode,
+      `✅ Extracted ${files.length} files into ${target.directory}`
+    );
+    outcome = {
+      projectRoot: target.directory,
+      status: 'fresh',
+      provider: 'onelake',
+      fileCount: files.length,
+      source,
+      ...(revision !== undefined ? { revision } : {}),
+      conflicts: [],
+      ...(backup ? { backup } : {}),
+      installNeeded: true,
+    };
   }
 
-  if (mode === 'json') {
-    emitJson({
-      status: 'success',
-      command: 'pull',
-      directory: target.directory,
-      workspaceId: target.workspaceId,
-      itemId: target.itemId,
-      fileCount: files.length,
-      source: {
-        sizeBytes: source.zip.byteLength,
-        sha256: source.sha256 ?? null,
-        deploymentId: source.deploymentId ?? null,
-        uploadedAt: source.uploadedAt ?? null,
+  if (revision !== undefined) {
+    await writeSourceState(
+      target.directory,
+      {
+        itemId: target.itemId,
+        workspaceId: target.workspaceId,
+        provider: 'onelake',
+        revision,
+        ...(source.sha256 ? { sha256: source.sha256 } : {}),
       },
-      bound,
-      dependenciesInstalled: installed,
-      warnings,
+      source.zip
+    ).catch((error: unknown) => {
+      modeWarn(
+        mode,
+        `⚠️  Could not record the pulled revision (${error instanceof Error ? error.message : String(error)}); 'rayfin up' may ask you to pull again.`
+      );
     });
+  }
+  return outcome;
+}
+
+function renderOutcome(
+  outcome: PullOutcome,
+  bound: boolean,
+  mode: OutputMode
+): void {
+  if (outcome.status === 'up-to-date') {
+    modeLog(
+      mode,
+      `✅ Already up to date with the stored source (revision ${outcome.revision ?? 0}).`
+    );
     return;
   }
+  if (outcome.status === 'fast-forward') {
+    modeLog(
+      mode,
+      `✅ Fast-forwarded ${outcome.fileCount} file(s) to revision ${outcome.revision ?? '?'}`
+    );
+  } else if (outcome.status === 'merged') {
+    modeLog(
+      mode,
+      `✅ Merged the stored source (revision ${outcome.revision ?? '?'}) into your changes: ${outcome.fileCount} file(s) updated`
+    );
+  }
+  if (outcome.backup) {
+    modeLog(mode, `   Backup of your previous files: ${outcome.backup}`);
+  }
+  if (outcome.conflicts.length > 0) {
+    modeWarn(
+      mode,
+      `\n⚠️  ${outcome.conflicts.length} file(s) need your attention:`
+    );
+    for (const conflict of outcome.conflicts) {
+      modeWarn(mode, `   • ${describeConflict(conflict)}`);
+    }
+    modeWarn(
+      mode,
+      "   Resolve them, check the app with 'rayfin dev', then run 'rayfin up'."
+    );
+  }
 
-  modeLog(mode, `\n🎉 Pulled the app source into ${target.directory}`);
-  modeLog(
-    mode,
-    '   Secrets and local .env values are not stored with the source; set any your app needs before running it.'
-  );
+  if (outcome.status === 'fresh' || outcome.status === 'cloned') {
+    modeLog(mode, `\n🎉 Pulled the app source into ${outcome.projectRoot}`);
+    if (outcome.status === 'fresh') {
+      modeLog(
+        mode,
+        '   Secrets and local .env values are not stored with the source; set any your app needs before running it.'
+      );
+    } else {
+      modeLog(
+        mode,
+        `   This app's code lives in github.com/${outcome.repo}; commit and push your changes there.`
+      );
+    }
+  }
   if (bound) {
     modeLog(mode, "   • Run 'rayfin dev' to develop locally");
     modeLog(
@@ -374,7 +757,7 @@ export async function runPull(
 /** Build the `rayfin pull` command. */
 export const pullCommand = new Command('pull')
   .description(
-    'Download the source stored with an app’s latest deploy and set the project up to keep building it (requires Write access)'
+    'Get the latest stored source of an app: set up a new copy, or merge newer changes into this project (requires Write access)'
   )
   .argument(
     '[directory]',
@@ -385,7 +768,7 @@ export const pullCommand = new Command('pull')
   .option('-t, --tenant <id>', 'Entra ID tenant GUID')
   .option(
     '--force',
-    'Overwrite files in a non-empty directory (files not in the stored source are kept)',
+    'Overwrite files instead of merging (a backup of an existing project is kept in rayfin/.source/backups; files not in the stored source are kept)',
     false
   )
   .option('--skip-install', 'Do not install dependencies after pulling', false)

@@ -16,16 +16,23 @@ import type {
   PersistHostingUrlResult,
   StaticDeployResult,
   StaticFolderValidation,
+  SourcePreflightRequest,
+  SourcePreflightResult,
   StaticHostingService,
   UploadAppSourceRequest,
 } from '@microsoft/rayfin-tools-common/_internal/services/static-hosting';
 
-import { uploadAppSource } from '../utils/app-source.js';
 import {
   resolveServiceRoot,
   writeRayfinConfigUpdates,
 } from '../utils/config-utils.js';
 import { persistHostingUrlState } from '../utils/hosting-url-utils.js';
+import {
+  createSourceSyncDeps,
+  finalizeSource,
+  preflightSource,
+  type SourceSyncDeps,
+} from '../utils/source-sync.js';
 import {
   deployStaticContent,
   packageStaticFolder,
@@ -42,8 +49,12 @@ export function createCliStaticHostingService(
   options: {
     diagnostics?: Diagnostics;
     captureOutput?: boolean;
+    sourceSync?: SourceSyncDeps;
   } = {}
 ): StaticHostingService {
+  const sourceSync =
+    options.sourceSync ??
+    createSourceSyncDeps({ diagnostics: options.diagnostics });
   return {
     // `async` (rather than `Promise.resolve(validateStaticFolder(...))`) so a
     // synchronous throw from the util's un-guarded directory walk surfaces as a
@@ -91,10 +102,16 @@ export function createCliStaticHostingService(
       );
     },
 
+    preflightSource(
+      request: SourcePreflightRequest
+    ): Promise<SourcePreflightResult> {
+      return preflightSource(request, sourceSync);
+    },
+
     uploadSource(
       request: UploadAppSourceRequest
     ): Promise<AppSourceUploadOutcome> {
-      return uploadAppSource(request, { diagnostics: options.diagnostics });
+      return finalizeSource(request, sourceSync);
     },
 
     persistHostingUrl(

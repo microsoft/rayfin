@@ -1,3 +1,5 @@
+import type { SourceConfig } from './source.js';
+
 /** Data-path dialects. Mirrors DatabaseDialects in Microsoft.Rayfin.Common. */
 export const DatabaseDialect = {
   MsSql: 'mssql',
@@ -282,6 +284,11 @@ export interface RayfinConfig {
    * see `parseRayfinYaml` for the normalization.
    */
   connectors?: ConnectorEntry[];
+  /**
+   * Where the app's source code lives. Omit to store source snapshots in
+   * OneLake on every `rayfin up`.
+   */
+  source?: SourceConfig;
 }
 
 /**
