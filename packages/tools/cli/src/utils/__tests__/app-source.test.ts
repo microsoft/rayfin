@@ -1,4 +1,5 @@
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -273,6 +274,48 @@ describe('extractZipSafely', () => {
     expect(unsafeEntryReason('src/a.ts')).toBeUndefined();
     expect(unsafeEntryReason('..foo/a.ts')).toBeUndefined();
     expect(unsafeEntryReason('D:evil')).toBe('drive-letter path');
+  });
+
+  it('drops always-excluded entries and reports them', async () => {
+    const zip = rawZip([
+      { name: 'src/a.ts', data: 'a' },
+      { name: '.env', data: 'SECRET=1' },
+      { name: './.npmrc', data: 'token' },
+      { name: 'node_modules/x.js', data: 'x' },
+    ]);
+    const extracted: string[][] = [];
+    await extractZipSafely(zip, target, {
+      onDropped: (paths) => extracted.push(paths),
+    });
+    expect(readFileSync(join(target, 'src', 'a.ts'), 'utf8')).toBe('a');
+    expect(existsSync(join(target, '.env'))).toBe(false);
+    expect(existsSync(join(target, '.npmrc'))).toBe(false);
+    expect(existsSync(join(target, 'node_modules'))).toBe(false);
+    expect(extracted).toEqual([['.env', '.npmrc', 'node_modules/x.js']]);
+
+    const read: string[][] = [];
+    const files = await readZipFiles(zip, {
+      onDropped: (paths) => read.push(paths),
+    });
+    expect([...files.keys()]).toEqual(['src/a.ts']);
+    expect(read).toEqual(extracted);
+  });
+
+  it.each([
+    ['.git/config'],
+    ['sub/.git/HEAD'],
+    ['.GIT/x'],
+    ['rayfin/.source/state.json'],
+  ])('hard-rejects the protected path %s', async (name) => {
+    const zip = rawZip([
+      { name: 'ok.txt', data: 'ok' },
+      { name, data: 'bad' },
+    ]);
+    await expect(extractZipSafely(zip, target)).rejects.toBeInstanceOf(
+      UnsafeArchiveError
+    );
+    await expect(readZipFiles(zip)).rejects.toBeInstanceOf(UnsafeArchiveError);
+    expect(existsSync(join(target, 'ok.txt'))).toBe(false);
   });
 });
 

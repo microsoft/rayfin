@@ -8,7 +8,11 @@ import { dirname, join, resolve } from 'path';
 
 import { type DownloadedAppSource, readZipFiles } from './app-source.js';
 import type { SourceBinding } from './source-api.js';
-import { classifyFreshness, stateForItem } from './source-freshness.js';
+import {
+  classifyFreshness,
+  hasNoStoredSource,
+  stateForItem,
+} from './source-freshness.js';
 import { type MergeConflict, mergeSourceTrees } from './source-merge.js';
 import {
   isLocalSourceClean,
@@ -30,6 +34,8 @@ export interface ApplyRemoteSourceResult {
   deleted: string[];
   /** Backup of the project source taken before any change. */
   backup: string;
+  /** Remote paths skipped because they are never stored (secrets, VCS, local state). */
+  dropped: string[];
 }
 
 function toDiskPath(projectRoot: string, rel: string): string {
@@ -46,7 +52,10 @@ export async function applyRemoteSource(
   remoteZip: Buffer,
   options: { now?: Date } = {}
 ): Promise<ApplyRemoteSourceResult> {
-  const remote = await readZipFiles(remoteZip);
+  let dropped: string[] = [];
+  const remote = await readZipFiles(remoteZip, {
+    onDropped: (paths) => (dropped = paths),
+  });
   const local = await readLocalFiles(projectRoot);
   const base = (await readBaseFiles(projectRoot)) ?? new Map<string, Buffer>();
   const clean = base.size > 0 && sameFiles(base, local);
@@ -69,7 +78,18 @@ export async function applyRemoteSource(
     updated: merge.updated,
     deleted: merge.deletes,
     backup,
+    dropped,
   };
+}
+
+/**
+ * Warning for remote files that were not written because they match the
+ * always-excluded source patterns.
+ */
+export function describeDroppedPaths(paths: readonly string[]): string {
+  const shown = paths.slice(0, 10).join(', ');
+  const more = paths.length > 10 ? ` and ${paths.length - 10} more` : '';
+  return `Skipped ${paths.length} file(s) in the stored source that are never synced (secrets, VCS or local state): ${shown}${more}`;
 }
 
 /** One-line description of a merge conflict for terminal output. */
@@ -99,6 +119,7 @@ export type SourceRefreshResult =
       revision: number;
       updated: string[];
       backup: string;
+      dropped: string[];
     }
   | { status: 'diverged'; binding: SourceBinding };
 
@@ -120,6 +141,7 @@ export async function refreshSourceIfBehind(
     serverRevision: binding.revision,
     localRevision: state?.revision,
     isLocalClean: () => isLocalSourceClean(projectRoot),
+    nothingStored: hasNoStoredSource(binding),
   });
   if (freshness === 'up-to-date') return { status: 'up-to-date' };
   if (freshness === 'diverged') return { status: 'diverged', binding };
@@ -143,5 +165,6 @@ export async function refreshSourceIfBehind(
     revision,
     updated: applied.updated,
     backup: applied.backup,
+    dropped: applied.dropped,
   };
 }

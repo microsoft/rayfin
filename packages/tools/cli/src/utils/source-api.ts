@@ -38,6 +38,11 @@ export interface SourceBinding {
   updatedBy?: string;
   updatedAt?: string;
   github?: SourceBindingGitHub | null;
+  /**
+   * Whether a OneLake snapshot is stored. `false` for a OneLake record with
+   * no zip (e.g. after moving back from GitHub); absent when unknown.
+   */
+  sourceAvailable?: boolean;
 }
 
 /** Thrown when a binding write loses a revision race (`412`). */
@@ -110,6 +115,9 @@ export function parseSourceBinding(raw: unknown): SourceBinding {
     ...(str(body.updatedBy) ? { updatedBy: str(body.updatedBy) } : {}),
     ...(str(body.updatedAt) ? { updatedAt: str(body.updatedAt) } : {}),
     github,
+    ...(typeof body.sourceAvailable === 'boolean'
+      ? { sourceAvailable: body.sourceAvailable }
+      : {}),
   };
 }
 
@@ -126,7 +134,9 @@ async function readBinding(
 }
 
 /**
- * Read the item's source binding.
+ * Read the item's source binding. When the binding omits `sourceAvailable`
+ * for a OneLake record with a revision, it is filled in from the deploy
+ * status route (best effort).
  *
  * @returns `null` when the service does not support source bindings (`404`).
  */
@@ -143,7 +153,41 @@ export async function getSourceBinding(
     await resp.text().catch(() => undefined);
     return null;
   }
-  return readBinding(resp, 'Reading the source binding failed');
+  const binding = await readBinding(resp, 'Reading the source binding failed');
+  if (
+    binding.provider === 'onelake' &&
+    binding.revision > 0 &&
+    binding.sourceAvailable === undefined
+  ) {
+    const available = await getStatusSourceAvailable(endpoint, options);
+    if (available !== undefined) binding.sourceAvailable = available;
+  }
+  return binding;
+}
+
+/**
+ * `sourceAvailable` from `GET __private/webapp/deploy/status`, or
+ * `undefined` when the status cannot be read.
+ */
+export async function getStatusSourceAvailable(
+  endpoint: SourceEndpoint,
+  options: { diagnostics?: Diagnostics } = {}
+): Promise<boolean | undefined> {
+  try {
+    const resp = await fabricFetch(
+      `${endpoint.itemEndpoint.replace(/\/+$/, '')}/__private/webapp/deploy/status`,
+      { method: 'GET', headers: headers(endpoint) },
+      options.diagnostics
+    );
+    const text = await resp.text();
+    if (!resp.ok) return undefined;
+    const body = JSON.parse(text) as { sourceAvailable?: unknown };
+    return typeof body.sourceAvailable === 'boolean'
+      ? body.sourceAvailable
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Body of a binding write. */

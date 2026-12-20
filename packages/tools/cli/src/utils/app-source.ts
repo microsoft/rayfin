@@ -130,6 +130,51 @@ export async function collectSourceFiles(root: string): Promise<string[]> {
   return files.sort();
 }
 
+let forcedExclusions: Ignore | undefined;
+
+/**
+ * True when `relPath` (POSIX) matches {@link ALWAYS_EXCLUDED_SOURCE_PATTERNS},
+ * using the same matcher as {@link collectSourceFiles}.
+ */
+export function isAlwaysExcludedSourcePath(relPath: string): boolean {
+  forcedExclusions ??= ignore().add([...ALWAYS_EXCLUDED_SOURCE_PATTERNS]);
+  return forcedExclusions.ignores(relPath);
+}
+
+/**
+ * True for paths an archive must never write, whatever else it contains: VCS
+ * metadata (any `.git` segment) and CLI-managed source state
+ * (`rayfin/.source/`). Compared case-insensitively, ignoring the trailing
+ * dots and spaces Windows strips from names.
+ */
+export function isProtectedSourcePath(relPath: string): boolean {
+  const segments = relPath
+    .split('/')
+    .map((segment) => segment.replace(/[. ]+$/, '').toLowerCase())
+    .filter(Boolean);
+  if (segments.includes('.git')) return true;
+  return segments[0] === 'rayfin' && segments[1] === '.source';
+}
+
+/**
+ * Sort archive entries into ones to write and ones dropped because they
+ * match the always-excluded patterns.
+ *
+ * @throws {@link UnsafeArchiveError} when an entry is protected
+ *   ({@link isProtectedSourcePath}).
+ */
+function screenArchiveEntry(name: string): 'keep' | 'drop' {
+  if (isProtectedSourcePath(name)) {
+    throw new UnsafeArchiveError(
+      `The source archive contains a protected path: ${name}`
+    );
+  }
+  const segments = name.split('/').filter((s) => s && s !== '.');
+  if (segments.length === 0) return 'keep';
+  const normalized = `${segments.join('/')}${name.endsWith('/') ? '/' : ''}`;
+  return isAlwaysExcludedSourcePath(normalized) ? 'drop' : 'keep';
+}
+
 /** Result of {@link packageAppSource}. */
 export type PackageAppSourceResult =
   | { status: 'packaged'; zip: Buffer; fileCount: number }
@@ -619,11 +664,13 @@ function readEntry(zip: yauzl.ZipFile, entry: yauzl.Entry): Promise<Buffer> {
 /**
  * Read every file of a source archive into memory, keyed by POSIX path.
  * Applies the same entry validation as {@link extractZipSafely}; directory
- * entries are skipped.
+ * entries are skipped, and files matching
+ * {@link ALWAYS_EXCLUDED_SOURCE_PATTERNS} are dropped and reported through
+ * `onDropped`.
  */
 export async function readZipFiles(
   buffer: Buffer,
-  options: { maxBytes?: number } = {}
+  options: { maxBytes?: number; onDropped?: (paths: string[]) => void } = {}
 ): Promise<Map<string, Buffer>> {
   const maxBytes = options.maxBytes ?? MAX_SOURCE_EXTRACT_BYTES;
   let zip: yauzl.ZipFile;
@@ -637,6 +684,7 @@ export async function readZipFiles(
   try {
     const entries = await readAllEntries(zip);
     const files = new Map<string, Buffer>();
+    const dropped: string[] = [];
     let total = 0;
     for (const entry of entries) {
       const reason = unsafeEntryReason(entry.fileName);
@@ -650,16 +698,22 @@ export async function readZipFiles(
           `The source archive contains a symbolic link: ${entry.fileName}`
         );
       }
+      const verdict = screenArchiveEntry(entry.fileName);
       if (entry.fileName.endsWith('/')) continue;
+      const segments = entry.fileName.split('/').filter(Boolean);
+      if (verdict === 'drop') {
+        dropped.push(posix.join(...segments));
+        continue;
+      }
       total += entry.uncompressedSize;
       if (total > maxBytes) {
         throw new UnsafeArchiveError(
           'The source archive expands beyond the allowed size.'
         );
       }
-      const segments = entry.fileName.split('/').filter(Boolean);
       files.set(posix.join(...segments), await readEntry(zip, entry));
     }
+    if (dropped.length > 0) options.onDropped?.(dropped.sort());
     return files;
   } finally {
     zip.close();
@@ -677,7 +731,7 @@ export async function readZipFiles(
 export async function extractZipSafely(
   buffer: Buffer,
   targetDir: string,
-  options: { maxBytes?: number } = {}
+  options: { maxBytes?: number; onDropped?: (paths: string[]) => void } = {}
 ): Promise<string[]> {
   const maxBytes = options.maxBytes ?? MAX_SOURCE_EXTRACT_BYTES;
   const root = resolve(targetDir);
@@ -700,6 +754,8 @@ export async function extractZipSafely(
       );
     }
     let total = 0;
+    const droppedEntries = new Set<yauzl.Entry>();
+    const dropped: string[] = [];
     for (const entry of entries) {
       const name = entry.fileName;
       const reason = unsafeEntryReason(name);
@@ -713,6 +769,13 @@ export async function extractZipSafely(
         throw new UnsafeArchiveError(
           `The source archive contains a symbolic link: ${name}`
         );
+      }
+      if (screenArchiveEntry(name) === 'drop') {
+        droppedEntries.add(entry);
+        if (!name.endsWith('/')) {
+          dropped.push(posix.join(...name.split('/').filter(Boolean)));
+        }
+        continue;
       }
       const dest = resolve(root, ...name.split('/').filter(Boolean));
       const rel = relative(root, dest);
@@ -731,6 +794,7 @@ export async function extractZipSafely(
 
     const written: string[] = [];
     for (const entry of entries) {
+      if (droppedEntries.has(entry)) continue;
       const segments = entry.fileName.split('/').filter(Boolean);
       if (segments.length === 0) continue;
       const dest = resolve(root, ...segments);
@@ -755,6 +819,7 @@ export async function extractZipSafely(
       await writeFile(dest, await readEntry(zip, entry));
       written.push(posix.join(...segments));
     }
+    if (dropped.length > 0) options.onDropped?.(dropped.sort());
     return written;
   } finally {
     zip.close();

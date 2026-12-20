@@ -30,6 +30,7 @@ import {
 import {
   describeBehind,
   describeProviderMismatch,
+  hasNoStoredSource,
   stateForItem,
 } from './source-freshness.js';
 import {
@@ -138,11 +139,9 @@ export async function preflightSource(
     request.itemId
   );
   const base =
-    binding.revision === 0
-      ? 0
-      : state?.revision === binding.revision
-        ? binding.revision
-        : undefined;
+    hasNoStoredSource(binding) || state?.revision === binding.revision
+      ? binding.revision
+      : undefined;
   if (base === undefined) {
     return blocked('source-behind', describeBehind(binding));
   }

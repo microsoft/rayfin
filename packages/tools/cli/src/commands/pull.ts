@@ -56,9 +56,13 @@ import {
 import { spawnSafe } from '../utils/platform-utils.js';
 import { findRayfinProjectRoot } from '../utils/project-utils.js';
 import { type SourceBinding, getSourceBinding } from '../utils/source-api.js';
-import { stateForItem } from '../utils/source-freshness.js';
+import { hasNoStoredSource, stateForItem } from '../utils/source-freshness.js';
 import type { MergeConflict } from '../utils/source-merge.js';
-import { applyRemoteSource, describeConflict } from '../utils/source-pull.js';
+import {
+  applyRemoteSource,
+  describeConflict,
+  describeDroppedPaths,
+} from '../utils/source-pull.js';
 import {
   readSourceState,
   writeSourceBackup,
@@ -240,6 +244,7 @@ type PullSyncStatus =
   | 'fast-forward'
   | 'merged'
   | 'up-to-date'
+  | 'nothing-stored'
   | 'cloned';
 
 interface PullOutcome {
@@ -252,6 +257,8 @@ interface PullOutcome {
   conflicts: MergeConflict[];
   backup?: string;
   repo?: string;
+  /** Remote paths skipped because they are never synced. */
+  dropped?: string[];
   /** Install dependencies afterwards (fresh copy or changed manifests). */
   installNeeded: boolean;
 }
@@ -459,6 +466,8 @@ export async function runPull(
         conflicts: [],
         installNeeded: false,
       };
+    } else if (binding && hasNoStoredSource(binding)) {
+      outcome = await recordNothingStored(target, binding, isProject, mode);
     } else {
       outcome = await pullFromOneLake(
         target,
@@ -472,8 +481,13 @@ export async function runPull(
   }
 
   const warnings: string[] = [];
+  if (outcome.dropped && outcome.dropped.length > 0) {
+    const message = describeDroppedPaths(outcome.dropped);
+    warnings.push(message);
+    modeWarn(mode, `⚠️  ${message}`);
+  }
   let bound = false;
-  if (outcome.status !== 'up-to-date') {
+  if (outcome.status !== 'up-to-date' && outcome.status !== 'nothing-stored') {
     try {
       await deps.hydrate({
         projectRoot: outcome.projectRoot,
@@ -572,6 +586,17 @@ async function pullFromOneLake(
         deps
       );
     }
+    if (
+      error instanceof AppSourceHttpError &&
+      error.statusCode === 404 &&
+      binding?.provider === 'onelake' &&
+      binding.revision > 0
+    ) {
+      // The source doc exists (e.g. after moving back from GitHub) but holds
+      // no snapshot yet.
+      downloadSpinner.succeed('No source snapshot is stored yet');
+      return recordNothingStored(target, binding, layout.isProject, mode);
+    }
     downloadSpinner.fail('Could not download app source');
     if (error instanceof AppSourceHttpError && error.statusCode === 404) {
       fail(
@@ -627,6 +652,7 @@ async function pullFromOneLake(
       ...(revision !== undefined ? { revision } : {}),
       conflicts: applied.conflicts,
       backup: applied.backup,
+      dropped: applied.dropped,
       installNeeded: touchesDependencies([
         ...applied.updated,
         ...applied.conflicts.map((conflict) => conflict.path),
@@ -638,9 +664,12 @@ async function pullFromOneLake(
       backup = await writeSourceBackup(target.directory).catch(() => undefined);
     }
     let files: string[];
+    let dropped: string[] = [];
     try {
       await mkdir(target.directory, { recursive: true });
-      files = await extractZipSafely(source.zip, target.directory);
+      files = await extractZipSafely(source.zip, target.directory, {
+        onDropped: (paths) => (dropped = paths),
+      });
     } catch (error) {
       const hint =
         error instanceof UnsafeArchiveError
@@ -666,6 +695,7 @@ async function pullFromOneLake(
       ...(revision !== undefined ? { revision } : {}),
       conflicts: [],
       ...(backup ? { backup } : {}),
+      dropped,
       installNeeded: true,
     };
   }
@@ -691,11 +721,64 @@ async function pullFromOneLake(
   return outcome;
 }
 
+/**
+ * The app has a OneLake source record (a non-zero revision) with no snapshot, e.g.
+ * right after moving back from GitHub. Record that revision as the base so
+ * the next `rayfin up` from this project stores the first snapshot.
+ */
+async function recordNothingStored(
+  target: PullTarget,
+  binding: SourceBinding,
+  isProject: boolean,
+  mode: OutputMode
+): Promise<PullOutcome> {
+  if (!isProject) {
+    fail(
+      mode,
+      `There is nothing to pull yet: this app stores its source in OneLake, but no snapshot has been stored (revision ${binding.revision}).`,
+      "Run 'rayfin up' from a copy of the project to store it, then pull again."
+    );
+  }
+  await writeSourceState(
+    target.directory,
+    {
+      itemId: target.itemId,
+      workspaceId: target.workspaceId,
+      provider: 'onelake',
+      revision: binding.revision,
+    },
+    null
+  ).catch((error: unknown) => {
+    modeWarn(
+      mode,
+      `⚠️  Could not record the source revision (${error instanceof Error ? error.message : String(error)}); 'rayfin up' may ask you to pull again.`
+    );
+  });
+  return {
+    projectRoot: target.directory,
+    status: 'nothing-stored',
+    provider: 'onelake',
+    fileCount: 0,
+    source: null,
+    revision: binding.revision,
+    conflicts: [],
+    installNeeded: false,
+  };
+}
+
 function renderOutcome(
   outcome: PullOutcome,
   bound: boolean,
   mode: OutputMode
 ): void {
+  if (outcome.status === 'nothing-stored') {
+    modeLog(
+      mode,
+      `✅ Nothing to pull yet: no source snapshot is stored for this app (revision ${outcome.revision ?? 0}).\n` +
+        "   Run 'rayfin up' from this project to store your copy."
+    );
+    return;
+  }
   if (outcome.status === 'up-to-date') {
     modeLog(
       mode,

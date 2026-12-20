@@ -286,6 +286,26 @@ describe('rayfin source', () => {
       }
     });
 
+    it('records the empty OneLake revision when storing fails, so up can store later', async () => {
+      const git = fakeGit(cleanCheckout);
+      const d = deps(github, git.run, {
+        store: vi.fn(async () => ({
+          outcome: { status: 'failed' as const, message: 'boom' },
+        })) as never,
+      });
+      await runSourceDisconnect({ yes: true }, d, root);
+      expect(await readSourceState(root)).toMatchObject({
+        provider: 'onelake',
+        revision: 6,
+      });
+      const warned = vi
+        .mocked(console.warn)
+        .mock.calls.concat(vi.mocked(console.log).mock.calls)
+        .flat()
+        .join('\n');
+      expect(warned).toContain(`Run 'rayfin up' in ${root}`);
+    });
+
     it('refuses when the app already uses OneLake', async () => {
       const d = deps(onelake(2), fakeGit(cleanCheckout).run);
       await expect(

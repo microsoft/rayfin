@@ -26,12 +26,25 @@ export async function classifyFreshness(input: {
   serverRevision: number;
   localRevision: number | undefined;
   isLocalClean: () => Promise<boolean>;
+  /** The server holds no snapshot to be behind (see {@link hasNoStoredSource}). */
+  nothingStored?: boolean;
 }): Promise<FreshnessStatus> {
   const { serverRevision, localRevision } = input;
-  if (serverRevision === 0) return 'up-to-date';
+  if (serverRevision === 0 || input.nothingStored) return 'up-to-date';
   if (localRevision === serverRevision) return 'up-to-date';
   if (localRevision === undefined) return 'diverged';
   return (await input.isLocalClean()) ? 'fast-forward' : 'diverged';
+}
+
+/**
+ * True when the app keeps its source in OneLake but no snapshot is stored:
+ * revision 0, or a record left empty by moving back from GitHub
+ * (`sourceAvailable: false`). Nothing can be pulled, so the project is
+ * current at `binding.revision`.
+ */
+export function hasNoStoredSource(binding: SourceBinding): boolean {
+  if (binding.provider !== 'onelake') return false;
+  return binding.revision === 0 || binding.sourceAvailable === false;
 }
 
 /** State recorded for `itemId`, ignoring state left by another item. */

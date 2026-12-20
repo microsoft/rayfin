@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  getSourceBinding,
   parseSourceBinding,
   putSourceBinding,
   SourceRevisionConflictError,
@@ -25,6 +26,58 @@ describe('parseSourceBinding', () => {
       revision: 3,
       github: { owner: 'o', repo: 'r', branch: 'dev', dirty: false },
     });
+  });
+
+  it('reads sourceAvailable only when it is a boolean', () => {
+    expect(
+      parseSourceBinding({
+        provider: 'onelake',
+        revision: 4,
+        sourceAvailable: false,
+      }).sourceAvailable
+    ).toBe(false);
+    expect(
+      parseSourceBinding({ provider: 'onelake', revision: 4 })
+    ).not.toHaveProperty('sourceAvailable');
+  });
+});
+
+describe('getSourceBinding', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('falls back to the deploy status for sourceAvailable', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ provider: 'onelake', revision: 4 }))
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ sourceAvailable: false }))
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const binding = await getSourceBinding(endpoint);
+
+    expect(binding).toMatchObject({ revision: 4, sourceAvailable: false });
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      'https://api/item/__private/webapp/deploy/status'
+    );
+  });
+
+  it('leaves sourceAvailable unknown when the status cannot be read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ provider: 'onelake', revision: 4 }))
+        )
+        .mockResolvedValueOnce(new Response('nope', { status: 403 }))
+    );
+
+    const binding = await getSourceBinding(endpoint);
+
+    expect(binding).not.toHaveProperty('sourceAvailable');
   });
 });
 

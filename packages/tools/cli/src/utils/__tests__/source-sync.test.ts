@@ -138,6 +138,28 @@ describe('preflightSource (OneLake)', () => {
     });
   });
 
+  it('proceeds at the revision of an empty OneLake record (back from GitHub)', async () => {
+    for (const readState of [
+      vi.fn(async () => undefined),
+      vi.fn(async () => ({
+        itemId: 'item',
+        provider: 'github' as const,
+        revision: 2,
+        syncedAt: '',
+      })),
+    ]) {
+      const result = await preflightSource(
+        request(onelakeConfig),
+        deps({ ...onelakeBinding(7), sourceAvailable: false }, { readState })
+      );
+      expect(result).toEqual({
+        status: 'proceed',
+        plan: { provider: 'onelake', ifMatch: '"7"', baseRevision: 7 },
+        deployHeaders: { [BASE_SOURCE_REVISION_HEADER]: '7' },
+      });
+    }
+  });
+
   it('blocks when someone stored newer source, naming who', async () => {
     const result = await preflightSource(
       request(onelakeConfig),

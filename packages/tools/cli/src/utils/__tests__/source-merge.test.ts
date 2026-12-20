@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyFreshness,
   describeProviderMismatch,
+  hasNoStoredSource,
 } from '../source-freshness.js';
 import { isBinary, mergeSourceTrees, mergeText } from '../source-merge.js';
 
@@ -61,6 +62,28 @@ describe('classifyFreshness', () => {
         isLocalClean: clean,
       })
     ).toBe('diverged');
+  });
+
+  it('is up to date when the OneLake record holds no snapshot', async () => {
+    const binding = {
+      provider: 'onelake' as const,
+      revision: 6,
+      sourceAvailable: false,
+    };
+    expect(hasNoStoredSource(binding)).toBe(true);
+    expect(hasNoStoredSource({ ...binding, sourceAvailable: true })).toBe(
+      false
+    );
+    expect(hasNoStoredSource({ provider: 'onelake', revision: 6 })).toBe(false);
+    expect(hasNoStoredSource({ ...binding, provider: 'github' })).toBe(false);
+    expect(
+      await classifyFreshness({
+        serverRevision: 6,
+        localRevision: undefined,
+        isLocalClean: dirty,
+        nothingStored: hasNoStoredSource(binding),
+      })
+    ).toBe('up-to-date');
   });
 });
 

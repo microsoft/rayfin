@@ -16,6 +16,7 @@ import { getSourceBinding } from '../../utils/source-api.js';
 import {
   type SourceRefreshDeps,
   type SourceRefreshResult,
+  describeDroppedPaths,
   refreshSourceIfBehind,
 } from '../../utils/source-pull.js';
 
@@ -98,6 +99,9 @@ export async function checkDevSourceFreshness(
       mode,
       `🔄 Updated your copy to the latest deployed source (revision ${result.revision}, ${result.updated.length} file(s) changed). Backup: ${result.backup}`
     );
+    if (result.dropped.length > 0) {
+      modeWarn(mode, `⚠️  ${describeDroppedPaths(result.dropped)}`);
+    }
   } else if (result.status === 'diverged') {
     const who = result.binding.updatedBy
       ? ` by ${result.binding.updatedBy}`

@@ -66,6 +66,7 @@ import {
   type FreshnessStatus,
   classifyFreshness,
   describeProviderMismatch,
+  hasNoStoredSource,
   stateForItem,
 } from '../utils/source-freshness.js';
 import {
@@ -253,6 +254,7 @@ async function oneLakeFreshness(ctx: SourceContext): Promise<FreshnessStatus> {
     serverRevision: ctx.binding.revision,
     localRevision: ctx.state?.revision,
     isLocalClean: () => isLocalSourceClean(ctx.projectRoot),
+    nothingStored: hasNoStoredSource(ctx.binding),
   });
 }
 
@@ -341,6 +343,7 @@ export async function runSourceStatus(
       command: 'source status',
       provider: binding.provider,
       revision: binding.revision,
+      sourceAvailable: binding.sourceAvailable ?? null,
       updatedBy: binding.updatedBy ?? null,
       updatedAt: binding.updatedAt ?? null,
       github: binding.github ?? null,
@@ -374,7 +377,9 @@ export async function runSourceStatus(
       mode,
       binding.revision === 0
         ? '   Revision: none stored yet'
-        : `   Revision: ${binding.revision}`
+        : hasNoStoredSource(binding)
+          ? `   Revision: ${binding.revision} (no snapshot stored yet; the next 'rayfin up' stores one)`
+          : `   Revision: ${binding.revision}`
     );
   }
   if (binding.updatedBy || binding.updatedAt) {
@@ -821,9 +826,31 @@ export async function runSourceDisconnect(
     ).catch(() => undefined);
   } else {
     spinner.fail('App source was not stored');
-    warnings.push(
-      `The app now stores its source in OneLake, but this copy was not stored (${stored.outcome.status === 'failed' ? stored.outcome.message : stored.outcome.status}). Run 'rayfin up' to store it.`
-    );
+    const reason =
+      stored.outcome.status === 'failed'
+        ? stored.outcome.message
+        : stored.outcome.status;
+    if (stored.outcome.status === 'conflict') {
+      warnings.push(
+        `The app now stores its source in OneLake, but someone stored a newer copy before yours. Run 'rayfin pull' in ${ctx.projectRoot} to merge it, then 'rayfin up'.`
+      );
+    } else {
+      // Record the empty OneLake revision as this copy's base so the next
+      // `rayfin up` here passes the freshness gate and stores the snapshot.
+      await writeSourceState(
+        ctx.projectRoot,
+        {
+          itemId: ctx.itemId,
+          workspaceId: ctx.workspaceId,
+          provider: 'onelake',
+          revision,
+        },
+        null
+      ).catch(() => undefined);
+      warnings.push(
+        `The app now stores its source in OneLake, but this copy was not stored (${reason}). Run 'rayfin up' in ${ctx.projectRoot} to store it.`
+      );
+    }
   }
 
   if (mode === 'json') {

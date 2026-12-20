@@ -80,6 +80,37 @@ describe('refreshSourceIfBehind', () => {
     expect((await readSourceState(root))?.revision).toBe(2);
   });
 
+  it('fast-forwards without writing always-excluded remote files', async () => {
+    const remote = await zip({ 'src/a.ts': 'A', '.env': 'SECRET=1' });
+    const result = await refreshSourceIfBehind(
+      root,
+      { itemId: 'item' },
+      {
+        getBinding: async () => onelake(2),
+        download: async () => ({ zip: remote, revision: 2 }),
+      }
+    );
+    expect(result).toMatchObject({
+      status: 'fast-forwarded',
+      dropped: ['.env'],
+    });
+    expect(existsSync(join(root, '.env'))).toBe(false);
+  });
+
+  it('treats an empty OneLake record as up to date', async () => {
+    const result = await refreshSourceIfBehind(
+      root,
+      { itemId: 'item' },
+      {
+        getBinding: async () => ({ ...onelake(4), sourceAvailable: false }),
+        download: async () => {
+          throw new Error('should not download');
+        },
+      }
+    );
+    expect(result).toEqual({ status: 'up-to-date' });
+  });
+
   it('leaves a locally edited copy alone and reports divergence', async () => {
     write(root, 'src/a.ts', 'mine');
     const result = await refreshSourceIfBehind(

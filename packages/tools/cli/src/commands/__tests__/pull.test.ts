@@ -309,6 +309,56 @@ describe('rayfin pull', () => {
         '<<<<<<< local'
       );
     });
+
+    it('records an empty OneLake record without downloading', async () => {
+      await seedProject(BASE);
+      const deps = fakeDeps({
+        getBinding: vi
+          .fn()
+          .mockResolvedValue(binding(3, { sourceAvailable: false })),
+      });
+      await runPull(dir, { ...ids, output: 'plain' }, deps);
+      expect(deps.download).not.toHaveBeenCalled();
+      expect(deps.hydrate).not.toHaveBeenCalled();
+      expect((await readSourceState(dir))?.revision).toBe(3);
+      expect(readFileSync(join(dir, 'src', 'main.ts'), 'utf8')).toBe(
+        BASE['src/main.ts']
+      );
+    });
+
+    it('records the revision when OneLake has no snapshot to download (404)', async () => {
+      await seedProject(BASE);
+      const deps = fakeDeps({
+        getBinding: vi.fn().mockResolvedValue(binding(3)),
+        download: vi
+          .fn()
+          .mockRejectedValue(new AppSourceHttpError('missing', 404)),
+      });
+      await runPull(dir, { ...ids, output: 'plain' }, deps);
+      expect((await readSourceState(dir))?.revision).toBe(3);
+      expect(existsSync(join(dir, 'rayfin', '.source', 'base.zip'))).toBe(
+        false
+      );
+      expect(errors.join('\n')).not.toMatch(/❌/);
+    });
+
+    it('never writes remote entries that are always excluded', async () => {
+      await seedProject(BASE);
+      const warn = vi.mocked(console.warn);
+      await runPull(
+        dir,
+        { ...ids, output: 'plain' },
+        remoteDeps({ ...BASE, '.env': 'SECRET=1', '.npmrc': 'token' })
+      );
+      expect(existsSync(join(dir, '.env'))).toBe(false);
+      expect(existsSync(join(dir, '.npmrc'))).toBe(false);
+      expect(
+        warn.mock.calls
+          .concat(vi.mocked(console.log).mock.calls)
+          .flat()
+          .join('\n')
+      ).toMatch(/\.env/);
+    });
   });
 
   describe('GitHub mode', () => {
