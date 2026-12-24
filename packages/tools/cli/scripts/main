@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Entry point for the Rayfin CLI.
 //
-// Two execution paths:
+// Three execution paths:
 //
 // - Read-only `docs` invocations (e.g. `rayfin docs list --json`) take a
 //   lazy path that loads only the `docs` command subtree and skips
@@ -9,22 +9,28 @@
 //   because it avoids loading MSAL, OpenTelemetry, dotenv, inquirer, ora,
 //   figlet, archiver, and the rest of the CLI command tree.
 //
+// - Top-level help and version invocations (`rayfin`, `rayfin --help`,
+//   `rayfin -h`, `rayfin help`, `rayfin --version`, `rayfin -V`) take a
+//   lightweight path that loads only `root-command.js` (Commander + version
+//   metadata) and skips telemetry initialization and all subcommand imports.
+//
 // - Everything else takes the eager path which loads the full Commander
 //   entry point and initializes telemetry. That entry point avoids importing
 //   unrelated runtime commands when the invocation selects `init`.
 //
 // Argv-walk routing rules:
 //
-// - Bare `rayfin --help` / `-h` / `help` (no `docs` keyword before the help
-//   token) takes the eager path so `--help` shows the full command tree.
-// - `rayfin docs --help` takes the lazy path. Commander walks to the `docs`
-//   subcommand in the minimal tree and prints the docs help, matching what
-//   the eager path would print for the same invocation.
-// - Bare `rayfin --version` / `-V` takes the eager path.
-// - Unknown global options before any positional fall through to the eager
-//   path so Commander's full-tree validation surfaces them.
-// - The known global flag `-y` / `--yes` is allowed to precede `docs` and
-//   still route lazily.
+// - Bare `rayfin --help` / `-h` / `help` / `--version` / `-V` / bare `rayfin`
+//   takes the lightweight top-level help/version path, rendering output
+//   identical to the full command tree.
+// - `rayfin docs --help` takes the lazy docs path. Commander walks to the
+//   `docs` subcommand in the minimal tree and prints the docs help, matching
+//   what the eager path would print for the same invocation.
+// - `rayfin help <subcommand>` and unknown global options before any
+//   positional fall through to the eager path so Commander's full-tree
+//   validation and subcommand help surface them.
+// - Known global flags (`-y`/`--yes`, `--json`, `--verbose`, `--output`) are
+//   recognized when routing.
 
 /**
  * Conservative argv inspection: only return true if the invocation
@@ -150,12 +156,27 @@ async function runFullCli() {
   }
 }
 
+async function runFastTopLevelHelpOrVersion(createFastHelpProgram) {
+  const program = createFastHelpProgram();
+  // Commander terminates inside parseAsync for every routed case (--help/-h,
+  // --version/-V, bare `help`, and bare `rayfin` / root-flags-only exit 1).
+  await program.parseAsync(process.argv);
+}
+
 async function main() {
   if (isReadOnlyDocsInvocation(process.argv)) {
     await runReadOnlyDocs();
-  } else {
-    await runFullCli();
+    return;
   }
+
+  const { createFastHelpProgram, isTopLevelHelpOrVersionInvocation } =
+    await import('../dist/root-command.js');
+  if (isTopLevelHelpOrVersionInvocation(process.argv)) {
+    await runFastTopLevelHelpOrVersion(createFastHelpProgram);
+    return;
+  }
+
+  await runFullCli();
 }
 
 /**
