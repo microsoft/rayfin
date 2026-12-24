@@ -156,6 +156,44 @@ describe('esbuild-policy-error', () => {
         classifyEsbuildWindowsExecutionBlock(null, 'win32')
       ).toBeUndefined();
     });
+
+    it('classifies Windows Defender Application Control as policy, not antivirus (string and Error)', () => {
+      const msg =
+        'spawn esbuild.exe blocked by Windows Defender Application Control';
+      expect(classifyEsbuildWindowsExecutionBlock(msg, 'win32')).toBe('policy');
+      expect(
+        classifyEsbuildWindowsExecutionBlock(new Error(msg), 'win32')
+      ).toBe('policy');
+    });
+
+    it('classifies spawn EACCES Access is denied prose as execution-permission (string and Error)', () => {
+      const msg = 'spawn esbuild.exe EACCES: Access is denied';
+      expect(classifyEsbuildWindowsExecutionBlock(msg, 'win32')).toBe(
+        'execution-permission'
+      );
+      expect(
+        classifyEsbuildWindowsExecutionBlock(
+          Object.assign(new Error(msg), { code: 'EACCES' }),
+          'win32'
+        )
+      ).toBe('execution-permission');
+    });
+
+    it('rejects file operation unlink even with policy text (string and Error parity)', () => {
+      const msg = 'unlink esbuild.exe blocked by group policy';
+      expect(
+        classifyEsbuildWindowsExecutionBlock(msg, 'win32')
+      ).toBeUndefined();
+      expect(
+        classifyEsbuildWindowsExecutionBlock(
+          Object.assign(new Error(msg), { syscall: 'unlink' }),
+          'win32'
+        )
+      ).toBeUndefined();
+      expect(
+        classifyEsbuildWindowsExecutionBlock(new Error(msg), 'win32')
+      ).toBeUndefined();
+    });
   });
 
   describe('formatEsbuildWindowsExecutionHint / getEsbuildWindowsExecutionHint', () => {

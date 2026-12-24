@@ -16,14 +16,21 @@ const ESBUILD_REFERENCE_PATTERN =
 const EXECUTION_OP_PATTERN =
   /\b(?:spawn(?:sync)?|execfile(?:sync)?|exec(?:sync)?|createprocess|enoexec)\b/i;
 
-const FILE_OPERATION_PATTERN =
+// Structured Node.js fs syscalls (exact syscall field check).
+const FILE_SYSCALL_PATTERN =
   /\b(?:unlink|rename|open|read|write|copyfile|stat|lstat|chmod|mkdir|rmdir|rm|scandir|utime|access)\b/i;
 
+// File-system operations in log/error text; requires `, access` or `fs.access`
+// so Windows permission prose such as "Access is denied" is not treated as fs.access.
+const FILE_OPERATION_TEXT_PATTERN =
+  /(?:\b(?:unlink|rename|open|read|write|copyfile|stat|lstat|chmod|mkdir|rmdir|rm|scandir|utime)\b|(?:,\s*|\bfs\.)access\b)/i;
+
+// Exclude "Windows Defender Application Control" (WDAC), which is an execution policy.
 const ANTIVIRUS_PATTERN =
-  /(?:contains a virus or potentially unwanted|antivirus|windows defender|error\s*225\b|\b0x800700e1\b)/i;
+  /(?:contains a virus or potentially unwanted|antivirus|windows defender(?!\s+application\s+control)|microsoft defender\s+antivirus|error\s*225\b|\b0x800700e1\b)/i;
 
 const EXPLICIT_POLICY_PATTERN =
-  /(?:blocked by group policy|blocked by your organization|application control(?:\s+policy)?|security policy|not allowed to run|error\s*(?:1260|4551)\b|\b0x(?:800704ec|800711c7|c0000428)\b)/i;
+  /(?:blocked by group policy|blocked by your organization|windows defender application control|\bwdac\b|\bapplocker\b|application control(?:\s+policy)?|security policy|not allowed to run|error\s*(?:1260|4551)\b|\b0x(?:800704ec|800711c7|c0000428)\b)/i;
 
 const PERMISSION_ERROR_PATTERN =
   /(?:\bEPERM\b|\bEACCES\b|\berrno\s*[:-]?\s*(?:-4048|-4092)\b)/i;
@@ -47,23 +54,27 @@ function mergeKind(
     : current;
 }
 
-function classifySingleLine(
-  line: string
+function isFileOperation(text: string, syscall?: string): boolean {
+  if (syscall && FILE_SYSCALL_PATTERN.test(syscall)) {
+    return true;
+  }
+  return FILE_OPERATION_TEXT_PATTERN.test(text);
+}
+
+function classifyUnit(
+  text: string,
+  syscall?: string
 ): EsbuildWindowsExecutionBlockKind | undefined {
-  if (!ESBUILD_REFERENCE_PATTERN.test(line)) {
+  if (!ESBUILD_REFERENCE_PATTERN.test(text) || isFileOperation(text, syscall)) {
     return undefined;
   }
-  if (ANTIVIRUS_PATTERN.test(line)) {
+  if (ANTIVIRUS_PATTERN.test(text)) {
     return 'antivirus';
   }
-  if (EXPLICIT_POLICY_PATTERN.test(line)) {
+  if (EXPLICIT_POLICY_PATTERN.test(text)) {
     return 'policy';
   }
-  if (
-    EXECUTION_OP_PATTERN.test(line) &&
-    PERMISSION_ERROR_PATTERN.test(line) &&
-    !FILE_OPERATION_PATTERN.test(line)
-  ) {
+  if (EXECUTION_OP_PATTERN.test(text) && PERMISSION_ERROR_PATTERN.test(text)) {
     return 'execution-permission';
   }
   return undefined;
@@ -81,7 +92,7 @@ function classifyText(
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    best = mergeKind(best, classifySingleLine(line));
+    best = mergeKind(best, classifyUnit(line));
 
     // Handle 2-line Windows stderr where an execution failure line naming
     // esbuild.exe is immediately followed by an explicit OS policy or AV line.
@@ -89,10 +100,10 @@ function classifyText(
       i + 1 < lines.length &&
       ESBUILD_REFERENCE_PATTERN.test(line) &&
       EXECUTION_OP_PATTERN.test(line) &&
-      !FILE_OPERATION_PATTERN.test(line)
+      !isFileOperation(line)
     ) {
       const nextLine = lines[i + 1]!;
-      if (!FILE_OPERATION_PATTERN.test(nextLine)) {
+      if (!isFileOperation(nextLine)) {
         if (ANTIVIRUS_PATTERN.test(nextLine)) {
           best = mergeKind(best, 'antivirus');
         } else if (EXPLICIT_POLICY_PATTERN.test(nextLine)) {
@@ -132,30 +143,12 @@ function classifyInput(
       ? `errno ${record['errno']}`
       : '';
 
-  // Evaluate structured error fields as one unit, ensuring a file-operation
-  // syscall (e.g. unlink, open, rename) cannot masquerade as an execution block.
-  const structuredLine = [message, code, path, syscall, errno]
+  const structuredText = [message, code, path, syscall, errno]
     .filter(Boolean)
     .join(' ');
-  const isFileOpSyscall =
-    Boolean(syscall) && FILE_OPERATION_PATTERN.test(syscall);
 
-  if (structuredLine && ESBUILD_REFERENCE_PATTERN.test(structuredLine)) {
-    if (ANTIVIRUS_PATTERN.test(structuredLine)) {
-      best = mergeKind(best, 'antivirus');
-    } else if (
-      !isFileOpSyscall &&
-      EXPLICIT_POLICY_PATTERN.test(structuredLine)
-    ) {
-      best = mergeKind(best, 'policy');
-    } else if (
-      !isFileOpSyscall &&
-      EXECUTION_OP_PATTERN.test(structuredLine) &&
-      PERMISSION_ERROR_PATTERN.test(structuredLine) &&
-      !FILE_OPERATION_PATTERN.test(structuredLine)
-    ) {
-      best = mergeKind(best, 'execution-permission');
-    }
+  if (structuredText) {
+    best = mergeKind(best, classifyUnit(structuredText, syscall));
   }
 
   if (typeof record['stderr'] === 'string') {
