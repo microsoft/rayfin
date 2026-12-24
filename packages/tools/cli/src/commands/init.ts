@@ -49,6 +49,7 @@ import {
 } from '../types/config.js';
 import { preSeedDeploymentEnvFile } from '../utils/env-fabric-utils.js';
 import { upsertEnvVariables } from '../utils/env-file-utils.js';
+import { getEsbuildWindowsExecutionHint } from '../utils/esbuild-policy-error.js';
 import { createCliFeatureFlags } from '../utils/feature-flags.js';
 import { mergeGitignore } from '../utils/gitignore-merge.js';
 import { hydrateDeploymentFromFabric } from '../utils/hydrate-deployment.js';
@@ -222,10 +223,19 @@ async function runNpmInstall(
     );
     // Use spawnSafe to pick the platform-correct command name (`npm.cmd`
     // on Windows) and avoid shell: true so paths with spaces are not
-    // word-split.
+    // word-split. Pipe stderr so we can forward it live while inspecting
+    // for actionable Windows esbuild policy errors.
+    let stderrTail = '';
+    const MAX_STDERR_TAIL = 16_384;
     const npmProcess = spawnSafe('npm', command, {
       cwd: directory,
-      stdio: 'inherit',
+      stdio: ['inherit', 'inherit', 'pipe'],
+    });
+
+    npmProcess.stderr?.on('data', (chunk: Buffer) => {
+      const text = chunk.toString();
+      process.stderr.write(chunk);
+      stderrTail = (stderrTail + text).slice(-MAX_STDERR_TAIL);
     });
 
     npmProcess.on('close', (code) => {
@@ -234,9 +244,10 @@ async function runNpmInstall(
         `✅ ${description} installation completed with exit code: ${code}`
       );
       if (code !== 0) {
-        reject(
-          new Error(`Failed to install ${description}. Exit code: ${code}`)
-        );
+        const baseMessage = `Failed to install ${description}. Exit code: ${code}`;
+        const hint = getEsbuildWindowsExecutionHint(stderrTail);
+        const message = hint ? `${baseMessage}\n⚠️  ${hint}` : baseMessage;
+        reject(new Error(message));
         return;
       }
       resolve();
@@ -244,9 +255,10 @@ async function runNpmInstall(
 
     npmProcess.on('error', (err) => {
       modeError(mode, `❌ Error spawning npm for ${description}:`, err.message);
-      reject(
-        new Error(`Failed to spawn npm for ${description}: ${err.message}`)
-      );
+      const baseMessage = `Failed to spawn npm for ${description}: ${err.message}`;
+      const hint = getEsbuildWindowsExecutionHint(err);
+      const message = hint ? `${baseMessage}\n⚠️  ${hint}` : baseMessage;
+      reject(new Error(message, { cause: err }));
     });
   });
 }

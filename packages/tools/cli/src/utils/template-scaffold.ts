@@ -29,6 +29,7 @@ import {
 import inquirer from 'inquirer';
 import ora from 'ora';
 
+import { getEsbuildWindowsExecutionHint } from './esbuild-policy-error.js';
 import { spawnSafe } from './platform-utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -344,6 +345,10 @@ export async function installDependencies(
           console.error('\nError details:');
           console.error(stderrOutput);
         }
+        const policyHint = getEsbuildWindowsExecutionHint(stderrOutput);
+        if (policyHint) {
+          console.error(`\n⚠️  ${policyHint}\n`);
+        }
         console.log(
           `\n💡 Template files have been copied but ${packageManager} install failed with code ${code}. You can try running '${packageManager} install' manually.\n`
         );
@@ -357,6 +362,10 @@ export async function installDependencies(
 
       spinner.fail(`❌ Failed to run ${packageManager} install`);
       console.error(`Error: ${error.message}`);
+      const policyHint = getEsbuildWindowsExecutionHint(error);
+      if (policyHint) {
+        console.error(`\n⚠️  ${policyHint}\n`);
+      }
       console.log(
         `\n💡 Template files have been copied but ${packageManager} install failed. You can try running '${packageManager} install' manually.\n`
       );

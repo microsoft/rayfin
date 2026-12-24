@@ -70,6 +70,8 @@ import { mkdtemp } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 
+import { getEsbuildWindowsExecutionHint } from './esbuild-policy-error.js';
+
 /**
  * Injected by the Functions host at runtime; never present on disk, so it
  * can never be bundled.
@@ -315,6 +317,10 @@ export async function bundleFunctionsForDeploy(
       const errors = (err as { errors?: EsbuildDiagnostic[] })?.errors;
       if (Array.isArray(errors) && errors.length > 0) {
         throw new Error(formatEsbuildFailure(errors), { cause: err });
+      }
+      const policyHint = getEsbuildWindowsExecutionHint(err);
+      if (policyHint) {
+        throw new Error(policyHint, { cause: err });
       }
       throw err;
     }

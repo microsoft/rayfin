@@ -12,6 +12,7 @@ import {
   copyTemplateFiles,
   discoverBundledTemplates,
   filterDiscoverableTemplates,
+  installDependencies,
   isTargetMissingOrEmpty,
   listBundledTemplates,
   runRayfinInitFromTemplate,
@@ -368,5 +369,182 @@ describe('runRayfinInitFromTemplate child arguments', () => {
 
     const args = vi.mocked(spawn).mock.calls[0]![1] as string[];
     expect(args.some((arg) => arg.startsWith('--services'))).toBe(false);
+  });
+});
+
+describe('installDependencies Windows esbuild policy guidance', () => {
+  const targetPath = join(tmpdir(), 'rayfin-install-esbuild-policy');
+
+  function stubChild(): EventEmitter & {
+    stderr: EventEmitter;
+    kill: ReturnType<typeof vi.fn>;
+  } {
+    const child = new EventEmitter() as EventEmitter & {
+      stderr: EventEmitter;
+      kill: ReturnType<typeof vi.fn>;
+    };
+    child.stderr = new EventEmitter();
+    child.kill = vi.fn();
+    return child;
+  }
+
+  async function withMockPlatform<T>(
+    platform: NodeJS.Platform,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const original = process.platform;
+    Object.defineProperty(process, 'platform', {
+      value: platform,
+      configurable: true,
+    });
+    try {
+      return await fn();
+    } finally {
+      Object.defineProperty(process, 'platform', {
+        value: original,
+        configurable: true,
+      });
+    }
+  }
+
+  beforeEach(() => {
+    vi.mocked(spawn).mockReset();
+  });
+
+  it('surfaces actionable policy guidance on Windows when esbuild.exe is blocked on close', async () => {
+    await withMockPlatform('win32', async () => {
+      const child = stubChild();
+      vi.mocked(spawn).mockReturnValue(
+        child as unknown as ReturnType<typeof spawn>
+      );
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        const promise = installDependencies(targetPath);
+        child.stderr.emit(
+          'data',
+          Buffer.from(
+            'npm error Error: spawn C:\\project\\node_modules\\@esbuild\\win32-x64\\esbuild.exe EPERM\n'
+          )
+        );
+        child.emit('close', 1);
+        await promise;
+
+        const combinedOutput = [
+          ...errorSpy.mock.calls.flat(),
+          ...logSpy.mock.calls.flat(),
+        ].join('\n');
+        expect(combinedOutput).toMatch(
+          /esbuild\.exe failed to execute with a permission error/i
+        );
+        expect(combinedOutput).toMatch(/Unblock-File/i);
+        expect(combinedOutput).toMatch(/IT or security administrator/i);
+        expect(combinedOutput).toMatch(/WSL/i);
+      } finally {
+        errorSpy.mockRestore();
+        logSpy.mockRestore();
+      }
+    });
+  });
+
+  it('surfaces actionable policy guidance on Windows when spawn emits an error event', async () => {
+    await withMockPlatform('win32', async () => {
+      const child = stubChild();
+      vi.mocked(spawn).mockReturnValue(
+        child as unknown as ReturnType<typeof spawn>
+      );
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        const promise = installDependencies(targetPath);
+        const policyErr = Object.assign(
+          new Error(
+            'spawn C:\\project\\node_modules\\@esbuild\\win32-x64\\esbuild.exe EPERM'
+          ),
+          { code: 'EPERM' }
+        );
+        child.emit('error', policyErr);
+        await promise;
+
+        const combinedOutput = [
+          ...errorSpy.mock.calls.flat(),
+          ...logSpy.mock.calls.flat(),
+        ].join('\n');
+        expect(combinedOutput).toMatch(
+          /esbuild\.exe failed to execute with a permission error/i
+        );
+        expect(combinedOutput).toMatch(/Unblock-File/i);
+      } finally {
+        errorSpy.mockRestore();
+        logSpy.mockRestore();
+      }
+    });
+  });
+
+  it.each(['linux', 'darwin'] as const)(
+    'does not print Windows esbuild policy guidance on %s',
+    async (platform) => {
+      await withMockPlatform(platform, async () => {
+        const child = stubChild();
+        vi.mocked(spawn).mockReturnValue(
+          child as unknown as ReturnType<typeof spawn>
+        );
+        const errorSpy = vi
+          .spyOn(console, 'error')
+          .mockImplementation(() => {});
+        const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+        try {
+          const promise = installDependencies(targetPath);
+          child.stderr.emit(
+            'data',
+            Buffer.from(
+              'npm error Error: spawn C:\\project\\node_modules\\@esbuild\\win32-x64\\esbuild.exe EPERM\n'
+            )
+          );
+          child.emit('close', 1);
+          await promise;
+
+          const combinedOutput = [
+            ...errorSpy.mock.calls.flat(),
+            ...logSpy.mock.calls.flat(),
+          ].join('\n');
+          expect(combinedOutput).not.toMatch(/esbuild\.exe failed to execute/i);
+          expect(combinedOutput).not.toMatch(/Unblock-File/i);
+        } finally {
+          errorSpy.mockRestore();
+          logSpy.mockRestore();
+        }
+      });
+    }
+  );
+
+  it('does not print Windows esbuild policy guidance for unrelated install errors', async () => {
+    await withMockPlatform('win32', async () => {
+      const child = stubChild();
+      vi.mocked(spawn).mockReturnValue(
+        child as unknown as ReturnType<typeof spawn>
+      );
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        const promise = installDependencies(targetPath);
+        child.stderr.emit('data', Buffer.from('npm error E404 Not Found\n'));
+        child.emit('close', 1);
+        await promise;
+
+        const combinedOutput = [
+          ...errorSpy.mock.calls.flat(),
+          ...logSpy.mock.calls.flat(),
+        ].join('\n');
+        expect(combinedOutput).not.toMatch(/esbuild\.exe was blocked/i);
+      } finally {
+        errorSpy.mockRestore();
+        logSpy.mockRestore();
+      }
+    });
   });
 });
