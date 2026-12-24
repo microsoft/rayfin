@@ -197,6 +197,7 @@ npx rayfin up db apply [--force]
 
 - **Docker is not running**: Start Docker Desktop or `sudo systemctl start docker`, then rerun `npx rayfin up`.
 - **Database apply fails**: Wait for services to be healthy and retry `npx rayfin up db apply`.
+- **`esbuild.exe` execution blocked on Windows**: If an execution error (`EPERM`/`EACCES`) is caused by Mark-of-the-Web on a locally downloaded binary, inspect or unblock it in PowerShell (for example, `Unblock-File -Path 'node_modules\@esbuild\win32-x64\esbuild.exe'` or `win32-arm64` on ARM64). If your organization enforces AppLocker or Windows Defender Application Control (WDAC), or if antivirus software flags the binary, do not bypass security controls; contact your IT or security administrator for review or use an approved WSL environment.
 
 ## Next Steps
 
