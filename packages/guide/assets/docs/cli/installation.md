@@ -60,6 +60,16 @@ npx rayfin --help
 
 ## First steps
 
+In standard interactive Fabric workflows, `npm run dev` (`rayfin dev`) and `npx rayfin up` prompt for sign-in automatically when no session is cached.
+To sign in ahead of time or switch accounts from your project directory (with `@microsoft/rayfin-cli` installed), run:
+
+```bash
+npx rayfin login
+```
+
+For additional sign-in options and status checks,
+see [Sign in](../app-backend/deploy.md#sign-in).
+
 Start the complete development session:
 
 ```bash

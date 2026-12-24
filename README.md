@@ -108,6 +108,9 @@ npm create @microsoft/rayfin@latest    # scaffold a new project
 npx rayfin up                          # deploy and run
 ```
 
+In standard interactive Microsoft Fabric workflows, `npx rayfin up` prompts for sign-in automatically when no session is cached.
+To sign in ahead of time or switch accounts, run `npx rayfin login` from a project directory with `@microsoft/rayfin-cli` installed.
+
 ## Why Fabric?
 
 Rayfin is built on [Microsoft Fabric](https://learn.microsoft.com/en-us/fabric/fundamentals/microsoft-fabric-overview), which provides centralized data discovery, access control, and governance capabilities -- helping organizations manage data access, sharing, and compliance consistently across workloads.

@@ -23,6 +23,9 @@ npx rayfin up
 npm run dev
 ```
 
+Run `npx rayfin` commands from your project directory where `@microsoft/rayfin-cli` is installed.
+In standard interactive Microsoft Fabric workflows, `npx rayfin up` and `rayfin dev` prompt for sign-in automatically when no session is cached; run `npx rayfin login` explicitly to sign in ahead of time or switch accounts.
+
 ## Options
 
 ```bash
